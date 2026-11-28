@@ -1,7 +1,7 @@
 # devenv for the homeCore workspace
 
 These files set up the development shell for the whole workspace: the pinned
-Rust toolchain, Python 3.12 with uv, Node 24, `just`, `gh` and the build
+Rust toolchain, Python 3.15 with uv, Node 26, `just`, `gh` and the build
 libraries. They belong at the workspace root (the directory that holds
 `core/`, `clients/`, `hc-scripts/` and the rest), which is not a repository,
 so they are kept here.
