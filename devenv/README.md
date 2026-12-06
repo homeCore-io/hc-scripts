@@ -1,7 +1,8 @@
 # devenv for the homeCore workspace
 
 These files set up the development shell for the whole workspace: the pinned
-Rust toolchain, Python 3.15 with uv, Node 26, `just`, `gh` and the build
+Rust toolchain, Python 3.15 with uv, Node 26, the .NET 11 and 10 SDKs,
+`just`, `gh` and the build
 libraries. They belong at the workspace root (the directory that holds
 `core/`, `clients/`, `hc-scripts/` and the rest), which is not a repository,
 so they are kept here.
@@ -47,3 +48,24 @@ The Rust version is pinned to the one CI uses (`rust_version` in
 
 `.devenv/` and `.direnv/` are caches; `just clean-env` removes both and the
 next load rebuilds them.
+
+## Python
+
+The workspace's Python is chosen once, by `python = pkgs.python315;` at the
+top of `devenv.nix`. uv is held to it (`UV_PYTHON`) and never downloads an
+interpreter of its own.
+
+Repos with their own `.venv` (`clients/hc-mcp`, `sdks/hc-plugin-sdk-py`,
+listed in `pythonRepos`) are built with `py-sync`, which recreates each
+`.venv` on the workspace Python and installs it the way CI does
+(`uv pip install -e '.[dev]'`), leaving the tracked `uv.lock` files alone.
+`py-sync clients/hc-mcp` does one. A `.venv` made with another Python stops
+working once that Python leaves the shell, so the shell says when one needs
+`py-sync`. To move to a new Python, change the one line and run `py-sync`.
+
+## .NET
+
+The .NET SDK (`sdks/hc-plugin-sdk-dotnet`) builds its library for net10.0 and
+its tests for net11.0, so the shell combines the 11 and 10 SDKs, each with its
+runtime. CI uses `setup-dotnet` 11.0.x; bump them and the csproj
+`TargetFramework`s together. Telemetry and the first-run banner are off.
