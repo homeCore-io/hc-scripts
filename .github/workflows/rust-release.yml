@@ -876,6 +876,8 @@ jobs:
             echo "  gh workflow run publish.yml --repo ${{ inputs.registry_repo }} -f id=${{ steps.pkg.outputs.id }} -f name='${{ steps.pkg.outputs.name }}' -f version=${{ steps.pkg.outputs.version }} -f os=${{ steps.pkg.outputs.os }} -f arch=${{ steps.pkg.outputs.arch }} -f url=${{ steps.pkg.outputs.url }} -f sha256=${{ steps.pkg.outputs.sha256 }} -f size=${{ steps.pkg.outputs.size }} -f min_core=${{ steps.pkg.outputs.min_core }} -f description=\"\${DESC}\""
             exit 1
           fi
+          # GitHub caps a dispatch at 10 top-level client_payload fields, so the
+          # descriptive ones go under `about` (the registry reads either place).
           gh api "repos/${{ inputs.registry_repo }}/dispatches" \
             -f event_type=publish-plugin \
             -F "client_payload[id]=${{ steps.pkg.outputs.id }}" \
@@ -886,9 +888,9 @@ jobs:
             -F "client_payload[url]=${{ steps.pkg.outputs.url }}" \
             -F "client_payload[sha256]=${{ steps.pkg.outputs.sha256 }}" \
             -F "client_payload[size]=${{ steps.pkg.outputs.size }}" \
-            -F "client_payload[description]=${DESC}" \
-            -F "client_payload[category]=${{ steps.pkg.outputs.category }}" \
-            -F "client_payload[min_core]=${{ steps.pkg.outputs.min_core }}"
+            -F "client_payload[about][description]=${DESC}" \
+            -F "client_payload[about][category]=${{ steps.pkg.outputs.category }}" \
+            -F "client_payload[about][min_core]=${{ steps.pkg.outputs.min_core }}"
           echo "Notified ${{ inputs.registry_repo }}: ${{ steps.pkg.outputs.id }} ${{ steps.pkg.outputs.version }}"
 
       # Phase 6: make a release prove it published.
