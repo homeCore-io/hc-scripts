@@ -237,5 +237,7 @@ sandbox-build:
 #
 # The Flutter dev loop (hc-web-dev) is gone with the Flutter app. The web app
 # is hc-web-svelte: with the sandbox running, `npm run dev` in
-# clients/hc-web-svelte serves it with hot reload (set HC_CORE_URL in its .env
-# to http://127.0.0.1:8080). See that repo's README.
+# clients/hc-web-svelte serves it with hot reload. It finds homeCore at
+# HC_CORE_URL, read from the environment (not a .env file), and at
+# http://127.0.0.1:8080 without it, so the sandbox needs nothing. See that
+# repo's README.
