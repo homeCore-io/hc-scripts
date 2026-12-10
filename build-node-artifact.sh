@@ -24,7 +24,9 @@
 # [package.metadata.homecore] does:
 #
 #   "homecore": { "id": "plugin.matter", "name": "Matter",
-#                 "category": "Devices", "ui": "ui" }
+#                 "category": "Devices", "ui": "ui", "min_core": "0.3.0" }
+#
+# `min_core` (optional): the oldest homeCore this version runs on.
 #
 # `entrypoint` there, else `main`, else index.js, is the file the runtime
 # runs. Build first (`npm ci && npm run build`); this packs what is there.
@@ -110,6 +112,7 @@ console.log(hc.entrypoint || p.main || "index.js");
 console.log(one(hc.category));
 console.log(one(hc.name) || hc.id);
 console.log(hc.ui || "");
+console.log(one(hc.min_core));
 JS
 ) || die "could not read $PLUGIN_DIR/package.json"
 [[ ${#META[@]} -ge 7 ]] || die "could not read $PLUGIN_DIR/package.json"
@@ -121,6 +124,7 @@ ENTRYPOINT="${META[4]#./}"
 CATEGORY="${META[5]}"
 DISPLAY_NAME="${META[6]}"
 UI="${META[7]:-}"
+MIN_CORE="${META[8]:-}"
 [[ "$ENTRYPOINT" != /* && "$ENTRYPOINT" != *..* ]] || die "the entrypoint must be a path inside the package, not $ENTRYPOINT"
 
 note "$PLUGIN_ID $VERSION — Node $NODE_MAJOR ($ABI), $(node -v), npm $(npm -v)"
@@ -198,6 +202,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "abi=$ABI"
     echo "description=$DESCRIPTION"
     echo "category=$CATEGORY"
+    echo "min_core=$MIN_CORE"
     echo "sdk_version=$SDK_VERSION"
   } >> "$GITHUB_OUTPUT"
 fi

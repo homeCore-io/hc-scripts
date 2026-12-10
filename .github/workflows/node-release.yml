@@ -73,6 +73,7 @@ jobs:
       abi: ${{ steps.build.outputs.abi }}
       description: ${{ steps.build.outputs.description }}
       category: ${{ steps.build.outputs.category }}
+      min_core: ${{ steps.build.outputs.min_core }}
       sha256: ${{ steps.build.outputs.sha256 }}
       size: ${{ steps.build.outputs.size }}
       file: ${{ steps.file.outputs.file }}
@@ -216,6 +217,7 @@ jobs:
           FILE: ${{ needs.build.outputs.file }}
           DESCRIPTION: ${{ needs.build.outputs.description }}
           CATEGORY: ${{ needs.build.outputs.category }}
+          MIN_CORE: ${{ needs.build.outputs.min_core }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
@@ -237,7 +239,8 @@ jobs:
               -F "client_payload[artifact][sha256]=${SHA256}" \
               -F "client_payload[artifact][size]=${SIZE}" \
               -F "client_payload[about][description]=${DESCRIPTION}" \
-              -F "client_payload[about][category]=${CATEGORY}"
+              -F "client_payload[about][category]=${CATEGORY}" \
+              -F "client_payload[about][min_core]=${MIN_CORE}"
             echo "Notified ${{ inputs.registry_repo }}: ${PLUGIN_ID} ${VERSION} ${arch}"
           done
 
