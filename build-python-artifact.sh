@@ -150,6 +150,8 @@ print(hc["entrypoint"])
 print(hc.get("category", ""))
 # The Catalog's display name; the id when not given.
 print(hc.get("name", ""))
+# Runs once per homeCore (the Assistant): core installs no second copy.
+print("true" if hc.get("single_instance") is True else "")
 PY
 }
 
@@ -165,6 +167,8 @@ ENTRYPOINT="${META[4]}"
 CATEGORY="${META[5]:-}"
 DISPLAY_NAME="${META[6]:-}"
 DISPLAY_NAME="${DISPLAY_NAME:-$PLUGIN_ID}"
+# `true` when [tool.homecore] single_instance says it runs once per homeCore.
+SINGLE_INSTANCE="${META[7]:-}"
 
 if [[ -z "$SDK_VERSION" ]]; then
   SDK_VERSION="$("$PYTHON" - "$SDK_DIR/pyproject.toml" <<'PY'
@@ -328,6 +332,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "abi=$ABI"
     echo "description=$DESCRIPTION"
     echo "category=$CATEGORY"
+    echo "single_instance=$SINGLE_INSTANCE"
   } >> "$GITHUB_OUTPUT"
 fi
 
