@@ -135,13 +135,19 @@ for key in ("id", "entrypoint"):
 # and what it declares. A plugin that imports the SDK without declaring it builds
 # clean, installs clean, and dies at its first import inside the runtime.
 import re
-deps = [re.split(r"[<>=!~\[; ]", d.strip(), 1)[0] for d in project.get("dependencies", [])]
+deps = [re.split(r"[<>=!~\[; ]", d.strip(), maxsplit=1)[0] for d in project.get("dependencies", [])]
 if "homecore-plugin-sdk" not in {re.sub(r"[-_.]+", "-", d).lower() for d in deps}:
     sys.exit('pyproject [project] dependencies must include "homecore-plugin-sdk"; '
              "the runtime installs only what the plugin declares")
 runtime = hc.get("runtime", "python")
 if runtime != "python":
     sys.exit(f"[tool.homecore] runtime is `{runtime}`, and this script builds python")
+# The oldest homeCore this version runs on; optional. The registry shows that a
+# newer core is needed instead of offering it to one it would break on. Checked
+# before anything is printed: the caller sees a failure only as too few lines.
+min_core = hc.get("min_core", "")
+if not isinstance(min_core, str) or (min_core and not re.fullmatch(r"\d+\.\d+\.\d+", min_core)):
+    sys.exit(f"[tool.homecore] min_core is `{min_core}`; give a version such as \"0.3.7\"")
 print(project["name"])
 print(project["version"])
 print(project.get("description", ""))
@@ -152,6 +158,7 @@ print(hc.get("category", ""))
 print(hc.get("name", ""))
 # Runs once per homeCore (the Assistant): core installs no second copy.
 print("true" if hc.get("single_instance") is True else "")
+print(min_core)
 PY
 }
 
@@ -169,6 +176,7 @@ DISPLAY_NAME="${META[6]:-}"
 DISPLAY_NAME="${DISPLAY_NAME:-$PLUGIN_ID}"
 # `true` when [tool.homecore] single_instance says it runs once per homeCore.
 SINGLE_INSTANCE="${META[7]:-}"
+MIN_CORE="${META[8]:-}"
 
 if [[ -z "$SDK_VERSION" ]]; then
   SDK_VERSION="$("$PYTHON" - "$SDK_DIR/pyproject.toml" <<'PY'
@@ -220,7 +228,7 @@ seen = []
 for path in sys.argv[1:]:
     with open(path, "rb") as f:
         for dep in tomllib.load(f).get("project", {}).get("dependencies", []):
-            name = re.split(r"[<>=!~\[; ]", dep.strip(), 1)[0]
+            name = re.split(r"[<>=!~\[; ]", dep.strip(), maxsplit=1)[0]
             if normalise(name) == SDK_DIST:
                 continue
             if dep not in seen:
@@ -333,6 +341,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "description=$DESCRIPTION"
     echo "category=$CATEGORY"
     echo "single_instance=$SINGLE_INSTANCE"
+    echo "min_core=$MIN_CORE"
   } >> "$GITHUB_OUTPUT"
 fi
 
