@@ -12,11 +12,14 @@
 #
 # The thirteen Rust plugin repos and hc-plugin-sdk-rs are NOT listed here any
 # more. hc-matter is: it is TypeScript (matter.js), so it stays its own repo for
-# the same reason hc-web-flutter and hc-mcp do.
+# the same reason hc-mcp and the web app do.
 # They live inside homeCore as workspace members — cloning core gets you all of
 # them, at the revision that actually builds together. The old repos are
 # archived read-only; their releases still serve the registry entries that point
 # at them, so they are kept, not deleted. See core/docs/monorepo-plan.md.
+#
+# Retired clients, no longer cloned (their GitHub repos are kept): hc-web-flutter,
+# hc-web-lit (2026-10-29) and hc-web-leptos. The web app is hc-web-svelte.
 
 [[repo]]
 role   = "core"
@@ -70,24 +73,6 @@ role   = "client"
 name   = "hc-web-svelte"
 path   = "clients/hc-web-svelte"
 remote = "git@github.com:homeCore-io/hc-web-svelte.git"
-
-[[repo]]
-role   = "client"
-name   = "hc-web-flutter"
-path   = "clients/hc-web-flutter"
-remote = "git@github.com:homeCore-io/hc-web-flutter.git"
-
-[[repo]]
-role   = "client"
-name   = "hc-web-lit"     # retired 2026-10-29; repo kept, not archived
-path   = "clients/hc-web-lit"
-remote = "git@github.com:homeCore-io/hc-web-lit.git"
-
-[[repo]]
-role   = "client"
-name   = "hc-web-leptos"  # retired; the web app is hc-web-svelte
-path   = "clients/hc-web-leptos"
-remote = "git@github.com:homeCore-io/hc-web-leptos.git"
 
 [[repo]]
 role   = "client"

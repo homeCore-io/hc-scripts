@@ -28,8 +28,7 @@ core_dir    := "core"
 clients_dir := "clients"
 
 # The Rust clients that are still their own repos. Each has its own lockfile
-# and is built on its own; there is no clients workspace any more. hc-web-leptos
-# is retired (the web app is hc-web-svelte), so it is no longer checked here.
+# and is built on its own; there is no clients workspace any more.
 rust_clients := "hc-tui"
 
 # The lints CI enforces (rust-ci.yml, and core/Justfile's clippy recipe), so a

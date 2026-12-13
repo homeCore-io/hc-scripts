@@ -13,7 +13,6 @@ Work on `develop`, then PR to `main`.
 | `.github/workflows/node-ci.yml` | `hc-web-svelte`'s `ci.yml` and `release.yml` (typecheck, lint, format, test, build) |
 | `.github/workflows/python-release.yml` | Python plugins' `release.yml`: a hermetic artifact a plugin runtime installs offline |
 | `.github/workflows/node-release.yml` | Node.js plugins' `release.yml`: the plugin and its `node_modules`, pure JS, one file listed for every architecture |
-| `.github/workflows/flutter-ci.yml` | the retired Flutter app (`hc-web-flutter`), kept for its repo's history |
 | `.github/workflows/cleanup-containers.yml` | GHCR retention |
 
 `node-ci.yml` is the TypeScript counterpart of `rust-ci.yml` and follows the
@@ -111,7 +110,7 @@ operator would notice still gets an entry saying so.
 ### There is no cross-repo tag ordering
 
 This section used to say that `homeCore-io/docker` and
-`homeCore-io/hc-web-leptos` had to be tagged *before* core or any plugin, and
+the retired Leptos web app had to be tagged *before* core or any plugin, and
 that getting it wrong failed the release. **Both halves of that are now
 historical.**
 
@@ -119,9 +118,8 @@ historical.**
   stages the recipe from its own repository, so the tag alone reproduces the
   image and `rust-release.yml` skips the `homeCore-io/docker` pre-flight
   entirely. Core does this (`docker_context_dir: docker`).
-- **The WASM build is gone.** `rust-release.yml` no longer clones
-  `hc-web-leptos` to bake a UI into `hc-core`; the UI is `hc-web-svelte`, with
-  its own image and its own release.
+- **The WASM build is gone.** `rust-release.yml` no longer bakes a UI into
+  `hc-core`; the UI is `hc-web-svelte`, with its own image and its own release.
 - **Plugins publish no image at all** — they ship as signed registry artifacts
   (`publish_registry`), which involves neither repo. A plugin that carries its
   own screens (`<source_dir>/ui/package.json`) has them built (`npm ci && npm
@@ -155,7 +153,7 @@ permissions:
   issues: write
 ```
 
-Both `rust-ci.yml` and `flutter-ci.yml` open and close a tracking issue when
+Both `rust-ci.yml` and `node-ci.yml` open and close a tracking issue when
 `develop` goes red, and a called workflow can never hold more permissions than
 its caller. The default workflow token is read-only, so without this the run dies
 at **startup** — zero jobs, no annotation, and a red X that explains nothing. CI
@@ -180,29 +178,6 @@ code change.
 `node:26-alpine` the web app's Dockerfile builds from, and bump the two
 together, or CI is no longer testing what ships.
 
-The rest of this section is about the retired Flutter app (`hc-web-flutter`),
-kept because its repo still exists. `flutter-ci.yml` pinned `flutter_version`
-to `ARG FLUTTER_VERSION` in that app's Dockerfile, with two wrinkles:
-
-- **The Dockerfile fetches the SDK tarball directly**, rather than building from
-  `ghcr.io/cirruslabs/flutter`. That image bundles the Android SDK and NDK — about
-  2 GB of layers a *web* build never touches, and a cold build spent over eleven
-  minutes pulling it before compiling anything. It also only publishes some
-  versions, which forced the pin to track the registry instead of the SDK. Pulling
-  the tarball means the pin can be the version we actually develop against.
-- **`flutter analyze` exits non-zero on *any* finding, including infos.** That is
-  deliberate — it is the only way a lint gets fixed rather than accumulating. CI
-  also runs `dart format --set-exit-if-changed`, the counterpart of
-  `cargo fmt --check`.
-
-The Flutter app's Dockerfile used to build from `:stable`, which meant a tagged image
-could not be rebuilt from its own tag — the same reproducibility hole the old
-`webui_ref` and `docker_repo_ref` had, and fixed the same way. (`webui_ref` no
-longer exists; core's recipe now lives in core. See *There is no cross-repo tag
-ordering*, above.)
-
 Each repo has a weekly `canary.yml` that runs the same checks against latest
 stable, on `develop`, and gates nothing. A red canary means *stable moved*, not
 *develop is broken* — read it as a preview of what the next pin bump will demand.
-(The Flutter app arrived with a deprecation from 3.41 that nothing had ever reported. That
-is exactly the bill a canary stops you paying all at once.)

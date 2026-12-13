@@ -10,7 +10,7 @@
 # This is what lets you validate the whole pipeline before tagging.
 #
 # One component, one artifact. This workflow used to do considerably more:
-# clone hc-web-leptos and compile it to WASM so hc-core could bake in a UI;
+# compile the old web UI to WASM so hc-core could bake it in;
 # assemble an "appliance" tarball merging core with every plugin's release;
 # mirror a `latest` git tag purely so that assembly could download from it; and
 # cascade to homeCore-io/docker to rebuild the appliance image. None of that
