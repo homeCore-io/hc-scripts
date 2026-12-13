@@ -111,7 +111,6 @@ jobs:
         # workflow was clean: the plugins and hc-tui already were, core's last
         # four were fixed (AppState's three constructors → AppStateParams,
         # solar_mode_is_on → SolarEdge, hc-cli's cmd_setup → SetupArgs).
-        # hc-web-leptos is unaffected — it runs with run_clippy: false.
         run: |
           cargo clippy --all-targets --all-features -- \
             -D warnings \

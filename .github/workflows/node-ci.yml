@@ -1,12 +1,12 @@
 # Reusable CI workflow for homeCore TypeScript/Node components.
 #
-# The third sibling of rust-ci.yml and flutter-ci.yml: typecheck + lint +
+# The sibling of rust-ci.yml: typecheck + lint +
 # format + test + build on the calling repo. Each component wires its own
 # .github/workflows/ci.yml that calls into this one — fix the workflow here,
 # every component picks it up.
 #
 # Caller example:
-#   # hc-web-lit/.github/workflows/ci.yml
+#   # hc-web-svelte/.github/workflows/ci.yml
 #   name: CI
 #   on:
 #     push:
@@ -114,8 +114,8 @@ jobs:
       - name: lint
         run: npm run lint
 
-      # The format gate is its own step for the same reason dart format is in
-      # flutter-ci: a diff nobody can review is a diff that hides the change.
+      # The format gate is its own step, as cargo fmt is in rust-ci: a diff
+      # nobody can review is a diff that hides the change.
       - name: format check
         run: npm run format:check
 
