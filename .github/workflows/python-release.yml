@@ -119,6 +119,7 @@ jobs:
       description: ${{ steps.build.outputs.description }}
       category: ${{ steps.build.outputs.category }}
       single_instance: ${{ steps.build.outputs.single_instance }}
+      min_core: ${{ steps.build.outputs.min_core }}
     steps:
       - uses: actions/checkout@v7
 
@@ -304,6 +305,7 @@ jobs:
           DESCRIPTION: ${{ needs.build.outputs.description }}
           CATEGORY: ${{ needs.build.outputs.category }}
           SINGLE_INSTANCE: ${{ needs.build.outputs.single_instance }}
+          MIN_CORE: ${{ needs.build.outputs.min_core }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
@@ -330,7 +332,8 @@ jobs:
               -F "client_payload[artifact][size]=${size}" \
               -F "client_payload[about][description]=${DESCRIPTION}" \
               -F "client_payload[about][category]=${CATEGORY}" \
-              -f "client_payload[about][single_instance]=${SINGLE_INSTANCE}"
+              -f "client_payload[about][single_instance]=${SINGLE_INSTANCE}" \
+              -f "client_payload[about][min_core]=${MIN_CORE}"
             echo "Notified ${{ inputs.registry_repo }}: ${PLUGIN_ID} ${VERSION} ${arch}"
           done
 
