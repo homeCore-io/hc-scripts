@@ -799,6 +799,19 @@ jobs:
           if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
             MIN_CORE="$(python3 -c 'import tomllib,sys;print(tomllib.load(open(sys.argv[1],"rb")).get("package",{}).get("metadata",{}).get("homecore",{}).get("min_core",""))' "$MANIFEST")"
           fi
+          # `[package.metadata.homecore] topics`: MQTT branches outside homecore/
+          # the plugin owns (ESPresense's `espresense`), as a plugin.toml line.
+          # Core checks them again at install. Optional.
+          TOPICS_LINE=""
+          if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
+            TOPICS_LINE="$(python3 -c '
+          import json, re, sys, tomllib
+          t = tomllib.load(open(sys.argv[1], "rb")).get("package", {}).get("metadata", {}).get("homecore", {}).get("topics", [])
+          if not isinstance(t, list) or not all(isinstance(b, str) and re.fullmatch(r"[a-z0-9_-]{1,32}", b) and b != "homecore" for b in t):
+              sys.exit("package.metadata.homecore.topics must be a list of plain branch names")
+          print("topics = " + json.dumps(t) if t else "")
+          ' "$MANIFEST")"
+          fi
           [ -n "$DESC" ] || echo "::warning::no package.description in ${MANIFEST:-<unset>}; this plugin will show as a bare name in the registry catalog"
 
           # Pull the binary out of the release .tar.gz (homecore/plugins/<name>/<bin>).
@@ -818,6 +831,7 @@ jobs:
           install -m755 "$binpath" "$stage/$BIN"
           printf 'id = "%s"\nname = "%s"\nversion = "%s"\nbinary = "%s"\n' \
             "$ID" "$NAME" "$VER" "$BIN" > "$stage/plugin.toml"
+          [ -z "$TOPICS_LINE" ] || echo "$TOPICS_LINE" >> "$stage/plugin.toml"
           CONTENTS=(plugin.toml "$BIN")
           UI_SRC="${{ inputs.source_dir }}/ui"
           if [ -f "$UI_SRC/package.json" ]; then
