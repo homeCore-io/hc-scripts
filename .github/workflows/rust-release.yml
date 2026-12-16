@@ -301,9 +301,20 @@ jobs:
           #   "1.94"    → rust:1.94-alpine
           #   "nightly" → rust:nightly-alpine (works because that tag exists)
           if [ "${{ inputs.rust_version }}" = "stable" ]; then
-              IMAGE="rust:alpine"
+              TAG="alpine"
           else
-              IMAGE="rust:${{ inputs.rust_version }}-alpine"
+              TAG="${{ inputs.rust_version }}-alpine"
+          fi
+          # The Rust project publishes the same official image to GitHub's
+          # registry. Pull it from there first: Docker Hub limits anonymous
+          # pulls from GitHub's shared runners and refused them outright on
+          # 2026-12-16 (429, then "authentication required"). Docker Hub
+          # is the fallback for a tag GitHub's copy doesn't have.
+          IMAGE="ghcr.io/rust-lang/rust:$TAG"
+          if ! docker pull --platform "linux/${{ matrix.arch }}" "$IMAGE"; then
+              echo "::warning::$IMAGE couldn't be pulled; using Docker Hub's rust:$TAG"
+              IMAGE="rust:$TAG"
+              docker pull --platform "linux/${{ matrix.arch }}" "$IMAGE"
           fi
           BIN_ARGS="--bin ${{ inputs.binary_name }}"
           for b in $EXTRA_BINARIES; do BIN_ARGS="$BIN_ARGS --bin $b"; done
