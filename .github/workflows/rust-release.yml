@@ -308,14 +308,16 @@ jobs:
           # The Rust project publishes the same official image to GitHub's
           # registry. Pull it from there first: Docker Hub limits anonymous
           # pulls from GitHub's shared runners and refused them outright on
-          # 2026-12-16 (429, then "authentication required"). Docker Hub
-          # is the fallback for a tag GitHub's copy doesn't have.
-          IMAGE="ghcr.io/rust-lang/rust:$TAG"
-          if ! docker pull --platform "linux/${{ matrix.arch }}" "$IMAGE"; then
-              echo "::warning::$IMAGE couldn't be pulled; using Docker Hub's rust:$TAG"
-              IMAGE="rust:$TAG"
-              docker pull --platform "linux/${{ matrix.arch }}" "$IMAGE"
-          fi
+          # 2026-12-16 (429, then "authentication required").
+          # Then Google's mirror of Docker Hub, then Docker Hub itself.
+          IMAGE=""
+          for candidate in "ghcr.io/rust-lang/rust:$TAG" "mirror.gcr.io/library/rust:$TAG" "rust:$TAG"; do
+              if docker pull --platform "linux/${{ matrix.arch }}" "$candidate"; then
+                  IMAGE="$candidate"; break
+              fi
+              echo "::warning::$candidate couldn't be pulled; trying the next copy"
+          done
+          [ -n "$IMAGE" ] || { echo "::error::rust:$TAG couldn't be pulled from GitHub, Google's mirror or Docker Hub"; exit 1; }
           BIN_ARGS="--bin ${{ inputs.binary_name }}"
           for b in $EXTRA_BINARIES; do BIN_ARGS="$BIN_ARGS --bin $b"; done
           docker run --rm \
@@ -689,8 +691,13 @@ jobs:
       # Re-add `docker/setup-qemu-action@v3` (platforms: linux/amd64,linux/arm64)
       # if arm64 comes back, or buildx will fail on the foreign platform.
 
+      # Docker's own build engine on the runner: the default (docker-container)
+      # pulls moby/buildkit from Docker Hub, which has no copy on GitHub's
+      # registry and limits anonymous pulls. Builds here are amd64 only.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver: docker
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -700,12 +707,48 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push image
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@v7
         with:
           context: ./build-context
           file: ./build-context/Dockerfile
           platforms: linux/amd64
           build-args: |
+            BINARY_NAME=${{ inputs.binary_name }}
+          # Provenance in the image itself rather than inferred from a tag-name
+          # convention. With docker_context_dir the recipe ships in this repo,
+          # so `revision` identifies the Dockerfile and the source together —
+          # which is the property the cross-repo tag lockstep was reaching for.
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.resolve.outputs.tag }}
+          tags: ${{ steps.resolve.outputs.tags }}
+          push: true
+
+      # The base images come from GitHub's registry or Google's mirror of
+      # Docker Hub; if the build failed, try once more with Docker Hub's own
+      # copies (the same digests). A build that fails for another reason
+      # fails again here.
+      - name: Docker Hub's copies of the base images
+        id: hub
+        if: steps.build.outcome == 'failure'
+        run: |
+          args=$(sed -n -E 's#^ARG ([A-Z0-9_]+_IMAGE)=(ghcr\.io/rust-lang/|mirror\.gcr\.io/library/)(.+)$#\1=\3#p' ./build-context/Dockerfile)
+          [ -n "$args" ] || { echo "::error::No base image arguments in ./build-context/Dockerfile"; exit 1; }
+          echo "::warning::The build failed; trying again with Docker Hub's base images: $(echo $args)"
+          { echo "args<<EOARGS"; echo "$args"; echo "EOARGS"; } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push image (Docker Hub base images)
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./build-context
+          file: ./build-context/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            ${{ steps.hub.outputs.args }}
             BINARY_NAME=${{ inputs.binary_name }}
           # Provenance in the image itself rather than inferred from a tag-name
           # convention. With docker_context_dir the recipe ships in this repo,
