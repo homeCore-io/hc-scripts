@@ -153,7 +153,11 @@ jobs:
 
       - name: Start a scratch broker
         run: |
-          docker run -d --name broker -p 1883:1883 eclipse-mosquitto:2 \
+          # Google's mirror of Docker Hub first: Docker Hub limits anonymous pulls
+          # from GitHub's runners. Docker Hub's own copy is the fallback.
+          MQ=mirror.gcr.io/library/eclipse-mosquitto:2
+          docker pull "$MQ" || { echo "::warning::$MQ couldn't be pulled; using Docker Hub's"; MQ=eclipse-mosquitto:2; }
+          docker run -d --name broker -p 1883:1883 "$MQ" \
             sh -c 'printf "listener 1883\nallow_anonymous true\n" > /m.conf && mosquitto -c /m.conf'
           for i in $(seq 1 30); do
             docker exec broker sh -c 'nc -z 127.0.0.1 1883' && break
