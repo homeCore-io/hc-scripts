@@ -126,6 +126,9 @@ historical.**
   run build`, which must write `dist/manifest.json`) and packed into the same
   artifact as `ui/`, beside the program, with `ui = "ui"` in its `plugin.toml`;
   core installs the folder beside the binary and the plugin serves it.
+  A plugin that owns MQTT topics outside `homecore/` (`topics = ["espresense"]`
+  in `[package.metadata.homecore]`) gets the same line in its `plugin.toml`;
+  the script refuses a branch that isn't one plain level or is `homecore`.
 
 The evidence, if this is ever doubted again: neither repo carries a `v0.1.6x`
 tag, and core `v0.1.63`–`v0.1.68` all shipped without one.
