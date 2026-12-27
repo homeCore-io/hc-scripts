@@ -113,6 +113,21 @@ console.log(one(hc.category));
 console.log(one(hc.name) || hc.id);
 console.log(hc.ui || "");
 console.log(one(hc.min_core));
+// Engines the plugin starts beside itself, as `kind:series` pairs, and the
+// MQTT topic branches it owns. Core never opens a runtime package, so both
+// reach it through the registry entry; they are checked here so a typo fails
+// the build rather than an install.
+const engines = Object.entries(hc.engines || {});
+for (const [kind, series] of engines) {
+  if (!/^[a-z][a-z0-9]*$/.test(kind)) fail(`homecore.engines: \`${kind}\` is not an engine kind (a-z, 0-9)`);
+  if (!/^[a-z0-9][a-z0-9._]*$/.test(String(series))) fail(`homecore.engines.${kind}: \`${series}\` is not a series such as "2"`);
+}
+console.log(engines.map(([k, s]) => `${k}:${s}`).join(","));
+const topics = hc.topics || [];
+if (!Array.isArray(topics)) fail('homecore.topics must be a list such as ["zigbee2mqtt"]');
+for (const t of topics)
+  if (!/^[a-z0-9_-]+$/.test(t) || t === "homecore") fail(`homecore.topics: \`${t}\` is not a topic branch (one level of a-z, 0-9, _ or -, not homecore)`);
+console.log(topics.join(","));
 JS
 ) || die "could not read $PLUGIN_DIR/package.json"
 [[ ${#META[@]} -ge 7 ]] || die "could not read $PLUGIN_DIR/package.json"
@@ -125,6 +140,8 @@ CATEGORY="${META[5]}"
 DISPLAY_NAME="${META[6]}"
 UI="${META[7]:-}"
 MIN_CORE="${META[8]:-}"
+ENGINES="${META[9]:-}"
+TOPICS="${META[10]:-}"
 [[ "$ENTRYPOINT" != /* && "$ENTRYPOINT" != *..* ]] || die "the entrypoint must be a path inside the package, not $ENTRYPOINT"
 
 note "$PLUGIN_ID $VERSION — Node $NODE_MAJOR ($ABI), $(node -v), npm $(npm -v)"
@@ -203,6 +220,8 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "description=$DESCRIPTION"
     echo "category=$CATEGORY"
     echo "min_core=$MIN_CORE"
+    echo "engines=$ENGINES"
+    echo "topics=$TOPICS"
     echo "sdk_version=$SDK_VERSION"
   } >> "$GITHUB_OUTPUT"
 fi
