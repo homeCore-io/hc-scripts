@@ -1,14 +1,29 @@
 # hc-scripts
 
-Shared CI/CD workflows and workspace tooling for homeCore.
+What every homeCore repository shares: the CI and release workflows, and the
+tooling that turns a folder of checkouts into one workspace.
 
-The reusable workflows here are referenced as `@main` by every component repo,
-so **a change to them is live for the whole org the moment it merges to `main`.**
-Work on `develop`, then PR to `main`.
+```bash
+# A fresh machine, from an empty folder:
+git clone https://github.com/homeCore-io/hc-scripts
+ln -s hc-scripts/workspace.toml workspace.toml
+ln -s hc-scripts/Justfile.workspace Justfile
+./hc-scripts/workspace-clone.sh     # every repo, where workspace.toml puts it
+just check                          # fmt, clippy and tests, with CI's flags
+```
+
+Working on homeCore is covered in the docs:
+https://homecore.io/docs/development/workspace
+
+## The shared workflows
+
+Every component repo calls these as `@main`, so **a change to them is live for
+the whole org the moment it merges to `main`.** Work on `develop`, then PR to
+`main`.
 
 | Workflow | Used by |
 |---|---|
-| `.github/workflows/rust-ci.yml` | every Rust repo's `ci.yml` — fmt, clippy, test |
+| `.github/workflows/rust-ci.yml` | every Rust repo's `ci.yml`: fmt, clippy, test |
 | `.github/workflows/rust-release.yml` | every Rust repo's `release.yml`: build, archive (plus any `extra_files`), the `hc-core` image, signed registry artifacts for plugins |
 | `.github/workflows/node-ci.yml` | `hc-web-svelte`'s `ci.yml` and `release.yml` (typecheck, lint, format, test, build) |
 | `.github/workflows/python-release.yml` | Python plugins' `release.yml`: a hermetic artifact a plugin runtime installs offline |
@@ -21,9 +36,13 @@ develop-red tracking issue. The web app publishes its own image from its own
 `release.yml` (its `Dockerfile` lives in its repo, not in `homeCore-io/docker`).
 `node-release.yml` is for plugins that run in a Node.js plugin runtime, not for
 the app.
+The app's https proxy, hc-proxy, is released apart from the app by its own
+`proxy-release.yml` there, on a `hc-proxy-v*` tag.
 
-`python-release.yml` builds against the Python SDK tag in its `sdk_ref` input
-(default `v0.5.6`; move it when a new SDK release should reach every plugin).
+`python-release.yml` builds against the Python SDK tag in its `sdk_ref` input.
+Callers pass the tag their plugin was tested with: hc-plugins-py reads it from
+the plugin's `pyproject.toml`, and hc-mcp names it in its `release.yml`. The
+default (`v0.5.6`) is only a floor for a caller that passes none.
 On a tag push it first checks that the tag's trailing `vX.Y.Z` equals the
 plugin's `pyproject.toml` version and fails before building if not, the same
 gate `rust-release.yml` applies to `Cargo.toml`.
