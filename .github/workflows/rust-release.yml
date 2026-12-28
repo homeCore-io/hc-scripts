@@ -866,6 +866,13 @@ jobs:
           print("topics = " + json.dumps(t) if t else "")
           ' "$MANIFEST")"
           fi
+          # `[package.metadata.homecore] single_instance = true`: the plugin runs
+          # once per homeCore (ESPresense, whose nodes speak one fixed branch).
+          # Core refuses a second copy; the registry hides "Add another".
+          SINGLE=""
+          if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
+            SINGLE="$(python3 -c 'import tomllib,sys;v=tomllib.load(open(sys.argv[1],"rb")).get("package",{}).get("metadata",{}).get("homecore",{}).get("single_instance",False);print("true" if v is True else "false")' "$MANIFEST")"
+          fi
           [ -n "$DESC" ] || echo "::warning::no package.description in ${MANIFEST:-<unset>}; this plugin will show as a bare name in the registry catalog"
 
           # Pull the binary out of the release .tar.gz (homecore/plugins/<name>/<bin>).
@@ -886,6 +893,7 @@ jobs:
           printf 'id = "%s"\nname = "%s"\nversion = "%s"\nbinary = "%s"\n' \
             "$ID" "$NAME" "$VER" "$BIN" > "$stage/plugin.toml"
           [ -z "$TOPICS_LINE" ] || echo "$TOPICS_LINE" >> "$stage/plugin.toml"
+          [ "$SINGLE" != "true" ] || echo "single_instance = true" >> "$stage/plugin.toml"
           CONTENTS=(plugin.toml "$BIN")
           UI_SRC="${{ inputs.source_dir }}/ui"
           if [ -f "$UI_SRC/package.json" ]; then
@@ -906,7 +914,7 @@ jobs:
           {
             echo "id=$ID"; echo "name=$NAME"; echo "version=$VER"
             echo "os=$OS"; echo "arch=$ARCH"; echo "sha256=$SHA"; echo "size=$SIZE"
-            echo "category=$CATEGORY"; echo "min_core=$MIN_CORE"
+            echo "category=$CATEGORY"; echo "min_core=$MIN_CORE"; echo "single_instance=$SINGLE"
             echo "url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ART}"
             # Heredoc form: a description is free text and may contain anything
             # except the delimiter, which `key=value` cannot survive.
@@ -958,7 +966,8 @@ jobs:
             -F "client_payload[size]=${{ steps.pkg.outputs.size }}" \
             -F "client_payload[about][description]=${DESC}" \
             -F "client_payload[about][category]=${{ steps.pkg.outputs.category }}" \
-            -F "client_payload[about][min_core]=${{ steps.pkg.outputs.min_core }}"
+            -F "client_payload[about][min_core]=${{ steps.pkg.outputs.min_core }}" \
+            -F "client_payload[about][single_instance]=${{ steps.pkg.outputs.single_instance }}"
           echo "Notified ${{ inputs.registry_repo }}: ${{ steps.pkg.outputs.id }} ${{ steps.pkg.outputs.version }}"
 
       # Phase 6: make a release prove it published.
