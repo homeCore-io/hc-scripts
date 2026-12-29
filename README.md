@@ -165,6 +165,35 @@ image, and `hc-web-svelte` ships its own `Dockerfile` from its own repo.
 Ordinary day-to-day pushes need no ceremony. Everything above is about pushing
 a `v*` tag.
 
+## Core's CI checks what a push changed
+
+Core's `ci.yml` starts with a **Scope** job
+(`core/.github/scripts/ci-scope.sh`) that decides what the push needs, and
+says why in the run's summary:
+
+| Scope | When | What runs |
+|---|---|---|
+| everything | anything outside single plugins changed, a pull request, or a run started by hand | fmt, clippy and every test |
+| some plugins | nothing changed outside `plugins/hc-<name>/` since the last passing run (a version bump's one line in `Cargo.lock` counts as the plugin's) | fmt, then clippy and tests for those plugins |
+| nothing Rust | only `*.md` or `sdk/ui/` changed | the plugin screens build |
+| skip | a merge whose files are exactly the merged branch's, and CI passed there | nothing: it already passed |
+
+The comparison is against the last commit on the branch that **passed**, so a
+failed or cancelled run's changes are still checked by the next one. A newer
+push to `develop` cancels the run before it; `main` is never cancelled.
+
+**"Skip" is what makes a release merge quick.** `git merge --no-ff develop`
+on `main` makes a commit with develop's exact files, so `main` goes green in
+seconds when develop's run passed. The rule below is unchanged: tag after
+`main` is green. If `main` holds anything develop does not, the files differ
+and it is checked in full.
+
+To check the whole workspace regardless: `gh workflow run ci.yml --ref develop`.
+
+`rust-ci.yml` takes `packages` (check only these) and `nextest` (run the test
+programs side by side with cargo-nextest, then the doc tests) for this. A
+caller that passes neither runs as before.
+
 ## CI: the `permissions` block is not optional
 
 Every caller's `ci.yml` must declare:
