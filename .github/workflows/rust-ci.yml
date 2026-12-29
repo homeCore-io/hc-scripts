@@ -32,6 +32,10 @@ name: rust-ci
 # Removes the deprecation banner from current runs.
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # Full debug info is for a debugger, and nobody attaches one to a CI run.
+  # Line numbers are kept, so a panic's backtrace still says where. Less to
+  # generate and far less to link across a hundred test programs.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 on:
   workflow_call:
@@ -55,6 +59,23 @@ on:
         required: false
         default: true
         type: boolean
+      packages:
+        description: 'Check only these workspace packages (space-separated)
+          instead of the whole workspace. For a push that changed nothing
+          outside them: the caller decides that, see core''s
+          .github/scripts/ci-scope.sh. Empty (the default) checks everything.
+          fmt always covers the whole workspace; it takes seconds.'
+        required: false
+        default: ''
+        type: string
+      nextest:
+        description: 'Run the tests with cargo-nextest, which runs the test
+          programs side by side instead of one after another, then the doc
+          tests with cargo test. Worth it for a workspace with many test
+          programs.'
+        required: false
+        default: false
+        type: boolean
       ref:
         description: 'Git ref to check out. Empty (the default) means the ref
           that triggered the run — normal CI behavior. Scheduled runs always
@@ -66,7 +87,9 @@ on:
 
 jobs:
   ci:
-    name: fmt + clippy + test
+    # The packages are in the name on purpose: core's ci-scope.sh reads it
+    # from a finished run to learn what that run checked.
+    name: ${{ inputs.packages != '' && format('fmt + clippy + test ({0})', inputs.packages) || 'fmt + clippy + test' }}
     runs-on: ubuntu-latest
     # issues:write so the failure/recovery notify steps below can open
     # and close a tracking issue when develop goes red.
@@ -90,6 +113,19 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          # A run that built a few packages must not become the cache the
+          # next whole-workspace run starts from.
+          save-if: ${{ inputs.packages == '' }}
+
+      - name: Which packages
+        id: scope
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          args=""
+          for p in $PACKAGES; do args="$args -p $p"; done
+          echo "args=${args# }" >> "$GITHUB_OUTPUT"
 
       - name: cargo fmt --check
         run: cargo fmt --all --check
@@ -112,13 +148,29 @@ jobs:
         # four were fixed (AppState's three constructors → AppStateParams,
         # solar_mode_is_on → SolarEdge, hc-cli's cmd_setup → SetupArgs).
         run: |
-          cargo clippy --all-targets --all-features -- \
+          cargo clippy ${{ steps.scope.outputs.args }} --all-targets --all-features -- \
             -D warnings \
             -A clippy::type_complexity
 
       - name: cargo test
-        if: ${{ inputs.run_tests }}
-        run: cargo test --all-features
+        if: ${{ inputs.run_tests && !inputs.nextest }}
+        run: cargo test ${{ steps.scope.outputs.args }} --all-features
+
+      - name: Install cargo-nextest
+        if: ${{ inputs.run_tests && inputs.nextest }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
+      # nextest runs every test in its own process, several at once; it does
+      # not run doc tests, so cargo test does those.
+      - name: cargo nextest
+        if: ${{ inputs.run_tests && inputs.nextest }}
+        run: |
+          cargo nextest run ${{ steps.scope.outputs.args || '--workspace' }} --all-features --no-tests=pass
+          # Doc tests live in libraries, and cargo refuses --doc for a
+          # package without one: only a whole-workspace run has any.
+          if [ -z "${{ inputs.packages }}" ]; then cargo test --all-features --doc; fi
 
       # ── Develop CI is otherwise unwatched (no branch protection, no
       # required-checks gate), so red status can rot for days. Open a
