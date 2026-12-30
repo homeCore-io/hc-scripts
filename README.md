@@ -194,6 +194,29 @@ To check the whole workspace regardless: `gh workflow run ci.yml --ref develop`.
 programs side by side with cargo-nextest, then the doc tests) for this. A
 caller that passes neither runs as before.
 
+## The server is compiled on main, before its tag
+
+A server release is a sixteen-minute compile. It used to happen on the tag,
+so the first attempt at the release build came after the tag existed.
+
+Now core's `release.yml` also runs on pushes to `main`. When the push changes
+the version in `homecore/Cargo.toml` (a release merge), its **prebuild** job
+compiles `homecore` and `hc-cli` exactly as a release does and stores them
+for that commit. The tag run finds them, skips compiling, and packs and
+publishes: about five minutes instead of twenty-two.
+
+- **Wait for the prebuild before tagging** if you want the short tag run. It
+  is the run named Release on `main`, right after the merge.
+- Tag early, or tag a commit `main` never built, and the tag run compiles as
+  before. Nothing breaks; it is only slow.
+- To build one by hand: `gh workflow run release.yml --ref main -f prebuild=true`.
+- Nothing is published from `main`: no archive, no Release, no image.
+
+In `rust-release.yml` this is `prebuild_only` (compile and store) and
+`reuse_build` (use a stored build of this commit if there is one). The stored
+build's name carries the target, the Rust version, the binaries and the
+commit, so the two calls must agree on those.
+
 ## CI: the `permissions` block is not optional
 
 Every caller's `ci.yml` must declare:

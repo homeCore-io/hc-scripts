@@ -199,6 +199,26 @@ on:
         required: false
         default: 'https://homeCore-io.github.io/registry/index.json'
         type: string
+      reuse_build:
+        description: 'Use the binaries a `prebuild_only` run stored for this
+          exact commit, if there are any, instead of compiling. A tag is
+          usually put on a commit that sat on the default branch for a while:
+          build there, where nobody is waiting and a failure costs nothing,
+          and the tag run only packs and publishes. With none stored it
+          compiles as it always did.'
+        required: false
+        default: false
+        type: boolean
+      prebuild_only:
+        description: 'Compile and store the binaries for this commit, and do
+          nothing else: no archive, no Release, no image. For a run on the
+          default branch (a tag run can read what the default branch stored,
+          never what another tag did). `reuse_build` on the tag run picks
+          them up. Pass the same binary_name, extra_binaries and
+          rust_version as the release does: they are part of the key.'
+        required: false
+        default: false
+        type: boolean
       registry_verify_timeout_secs:
         description: >-
           How long to wait for the dispatched publish to land in the served
@@ -287,7 +307,48 @@ jobs:
           restore-keys: |
             cargo-${{ matrix.target }}-
 
+      # The binaries of this exact commit, if a prebuild_only run stored them.
+      # The key is everything that decides what they are: the target, the
+      # toolchain, which binaries, and the commit.
+      - name: Key for a stored build
+        id: prekey
+        if: inputs.reuse_build || inputs.prebuild_only
+        env:
+          BINS: ${{ inputs.binary_name }} ${{ inputs.extra_binaries }}
+        run: |
+          bins=$(echo $BINS | tr ' ' '+')
+          echo "key=release-bin-${{ matrix.target }}-rust${{ inputs.rust_version }}-${bins}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Look for a stored build of this commit
+        id: prebuilt
+        if: inputs.reuse_build || inputs.prebuild_only
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/prebuilt
+          key: ${{ steps.prekey.outputs.key }}
+
+      - name: Use the stored build
+        if: steps.prebuilt.outputs.cache-hit == 'true'
+        env:
+          BINS: ${{ inputs.binary_name }} ${{ inputs.extra_binaries }}
+        run: |
+          set -eu
+          mkdir -p target/release
+          for b in $BINS; do
+            [ -f "$HOME/prebuilt/$b" ] || { echo "::error::the stored build has no $b; delete the cache entry ${{ steps.prekey.outputs.key }} and run again"; exit 1; }
+            install -m 0755 "$HOME/prebuilt/$b" "target/release/$b"
+          done
+          # Not run to check it: a server's binary starts the server. A
+          # stored file that is not a program must not be published, though.
+          for b in $BINS; do
+            [ "$(head -c 4 "target/release/$b" | od -An -c | tr -d ' ')" = '177ELF' ] \
+              || { echo "::error::the stored $b is not a program; delete the cache entry ${{ steps.prekey.outputs.key }} and run again"; exit 1; }
+          done
+          ls -l target/release
+          echo "::notice::Not compiling: using the build stored for ${GITHUB_SHA::8}."
+
       - name: Build (${{ matrix.target }})
+        if: steps.prebuilt.outputs.cache-hit != 'true'
         env:
           EXTRA_BINARIES: ${{ inputs.extra_binaries }}
         run: |
@@ -332,7 +393,25 @@ jobs:
               cargo build --release $BIN_ARGS
             '
 
+      - name: Set the build aside
+        if: inputs.prebuild_only && steps.prebuilt.outputs.cache-hit != 'true'
+        env:
+          BINS: ${{ inputs.binary_name }} ${{ inputs.extra_binaries }}
+        run: |
+          set -eu
+          mkdir -p "$HOME/prebuilt"
+          for b in $BINS; do cp "target/release/$b" "$HOME/prebuilt/$b"; done
+          ls -l "$HOME/prebuilt"
+
+      - name: Store the build for this commit
+        if: inputs.prebuild_only && steps.prebuilt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/prebuilt
+          key: ${{ steps.prekey.outputs.key }}
+
       - name: Fetch hc-scripts (for build-archive.sh)
+        if: ${{ !inputs.prebuild_only }}
         uses: actions/checkout@v7
         with:
           repository: homeCore-io/hc-scripts
@@ -340,6 +419,7 @@ jobs:
           path: .hc-scripts
 
       - name: Resolve version
+        if: ${{ !inputs.prebuild_only }}
         id: ver
         env:
           PREFIX: ${{ inputs.tag_prefix }}
@@ -356,6 +436,7 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Assemble archive
+        if: ${{ !inputs.prebuild_only }}
         id: package
         env:
           EXTRA_FILES: ${{ inputs.extra_files }}
@@ -416,6 +497,7 @@ jobs:
           echo "archive_basename=$(basename "$archive" .tar.gz)" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifacts
+        if: ${{ !inputs.prebuild_only }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
@@ -490,7 +572,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: >-
-      inputs.publish_docker_image == true &&
+      inputs.publish_docker_image == true && inputs.prebuild_only != true &&
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'repository_dispatch' ||
        (github.event_name == 'push' && (
