@@ -128,6 +128,24 @@ if (!Array.isArray(topics)) fail('homecore.topics must be a list such as ["zigbe
 for (const t of topics)
   if (!/^[a-z0-9_-]+$/.test(t) || t === "homecore") fail(`homecore.topics: \`${t}\` is not a topic branch (one level of a-z, 0-9, _ or -, not homecore)`);
 console.log(topics.join(","));
+// What the plugin asks for beyond its own folder when it runs contained: TCP
+// ports to listen on and device files, each as a plugin.toml line. The
+// runtime reads them from the package.
+const listen = hc.listen || [], devices = hc.devices || [];
+if (!Array.isArray(listen) || listen.length > 32 || !listen.every((n) => Number.isInteger(n) && n > 0 && n < 65536))
+  fail("homecore.listen must be a list of up to 32 TCP port numbers");
+if (!Array.isArray(devices) || devices.length > 32 ||
+    !devices.every((d) => typeof d === "string" && d.length <= 255 && /^\/dev(\/[A-Za-z0-9._:-]+)+$/.test(d) && !d.split("/").some((s) => s === "." || s === "..")))
+  fail('homecore.devices must be a list of up to 32 device files under /dev, such as ["/dev/ttyUSB0"]');
+console.log(listen.length ? `listen      = ${JSON.stringify([...new Set(listen)].sort((a, b) => a - b))}` : "");
+console.log(devices.length ? `devices     = ${JSON.stringify(devices)}` : "");
+// Files and folders it keeps in its data folder that it fetches or makes
+// again: no backup carries them.
+const cache = hc.cache || [];
+if (!Array.isArray(cache) || cache.length > 32 ||
+    !cache.every((c) => typeof c === "string" && /^[A-Za-z0-9._-]{1,255}$/.test(c) && c !== "." && c !== ".." && !c.endsWith(".toml")))
+  fail('homecore.cache must be a list of up to 32 names of files or folders (no paths, no .toml), such as [".tile-cache"]');
+console.log(cache.length ? `cache       = ${JSON.stringify(cache)}` : "");
 JS
 ) || die "could not read $PLUGIN_DIR/package.json"
 [[ ${#META[@]} -ge 7 ]] || die "could not read $PLUGIN_DIR/package.json"
@@ -142,6 +160,9 @@ UI="${META[7]:-}"
 MIN_CORE="${META[8]:-}"
 ENGINES="${META[9]:-}"
 TOPICS="${META[10]:-}"
+LISTEN_LINE="${META[11]:-}"
+DEVICES_LINE="${META[12]:-}"
+CACHE_LINE="${META[13]:-}"
 [[ "$ENTRYPOINT" != /* && "$ENTRYPOINT" != *..* ]] || die "the entrypoint must be a path inside the package, not $ENTRYPOINT"
 
 note "$PLUGIN_ID $VERSION — Node $NODE_MAJOR ($ABI), $(node -v), npm $(npm -v)"
@@ -198,6 +219,9 @@ arch        = "any"
 entrypoint  = "$ENTRYPOINT"
 sdk_version = "$SDK_VERSION"
 $UI_LINE
+$LISTEN_LINE
+$DEVICES_LINE
+$CACHE_LINE
 EOF
 
 # ── 6. Pack ─────────────────────────────────────────────────────────────────

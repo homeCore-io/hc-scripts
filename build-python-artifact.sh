@@ -159,6 +159,29 @@ print(hc.get("name", ""))
 # Runs once per homeCore (the Assistant): core installs no second copy.
 print("true" if hc.get("single_instance") is True else "")
 print(min_core)
+# What the plugin asks for beyond its own folder when it runs contained: TCP
+# ports to listen on and device files, each as a plugin.toml line. The
+# runtime reads them from the package.
+import json
+listen, devices = hc.get("listen", []), hc.get("devices", [])
+if not isinstance(listen, list) or len(listen) > 32 or not all(type(p) is int and 0 < p < 65536 for p in listen):
+    sys.exit("[tool.homecore] listen must be a list of up to 32 TCP port numbers")
+if not isinstance(devices, list) or len(devices) > 32 or not all(
+    isinstance(d, str) and len(d) <= 255 and re.fullmatch(r"/dev(/[A-Za-z0-9._:-]+)+", d)
+    and not any(part in (".", "..") for part in d.split("/")) for d in devices
+):
+    sys.exit('[tool.homecore] devices must be a list of up to 32 device files under /dev, such as ["/dev/ttyUSB0"]')
+print("listen      = " + json.dumps(sorted(set(listen))) if listen else "")
+print("devices     = " + json.dumps(devices) if devices else "")
+# Files and folders it keeps in its data folder that it fetches or makes
+# again: no backup carries them.
+cache = hc.get("cache", [])
+if not isinstance(cache, list) or len(cache) > 32 or not all(
+    isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", c)
+    and c not in (".", "..") and not c.endswith(".toml") for c in cache
+):
+    sys.exit('[tool.homecore] cache must be a list of up to 32 names of files or folders (no paths, no .toml), such as [".tile-cache"]')
+print("cache       = " + json.dumps(cache) if cache else "")
 PY
 }
 
@@ -177,6 +200,9 @@ DISPLAY_NAME="${DISPLAY_NAME:-$PLUGIN_ID}"
 # `true` when [tool.homecore] single_instance says it runs once per homeCore.
 SINGLE_INSTANCE="${META[7]:-}"
 MIN_CORE="${META[8]:-}"
+LISTEN_LINE="${META[9]:-}"
+DEVICES_LINE="${META[10]:-}"
+CACHE_LINE="${META[11]:-}"
 
 if [[ -z "$SDK_VERSION" ]]; then
   SDK_VERSION="$("$PYTHON" - "$SDK_DIR/pyproject.toml" <<'PY'
@@ -313,6 +339,9 @@ arch        = "$ARCH"
 entrypoint  = "$ENTRYPOINT"
 package     = "$PKG_NAME"
 sdk_version = "$SDK_VERSION"
+$LISTEN_LINE
+$DEVICES_LINE
+$CACHE_LINE
 EOF
 
 # The lock ships inside the artifact. It is the only record of exactly what was

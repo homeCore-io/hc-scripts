@@ -948,6 +948,33 @@ jobs:
           print("topics = " + json.dumps(t) if t else "")
           ' "$MANIFEST")"
           fi
+          # `[package.metadata.homecore] listen` and `devices`: what the plugin
+          # asks for beyond its own folder when homeCore runs it contained: TCP
+          # ports to listen on, and device files (`/dev/ttyUSB0`), as plugin.toml
+          # lines. Core checks them again at install. Optional.
+          # `cache`: files and folders it keeps beside its settings that it
+          # fetches or makes again (`.weather-files`); no backup carries them.
+          ASKS_LINES=""
+          if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
+            ASKS_LINES="$(python3 -c '
+          import json, re, sys, tomllib
+          h = tomllib.load(open(sys.argv[1], "rb")).get("package", {}).get("metadata", {}).get("homecore", {})
+          ports, devs = h.get("listen", []), h.get("devices", [])
+          if not isinstance(ports, list) or len(ports) > 32 or not all(type(p) is int and 0 < p < 65536 for p in ports):
+              sys.exit("package.metadata.homecore.listen must be a list of up to 32 TCP port numbers")
+          if not isinstance(devs, list) or len(devs) > 32 or not all(isinstance(d, str) and len(d) <= 255 and re.fullmatch(r"/dev(/[A-Za-z0-9._:-]+)+", d) and not any(part in (".", "..") for part in d.split("/")) for d in devs):
+              sys.exit("package.metadata.homecore.devices must be a list of up to 32 device files under /dev")
+          if ports:
+              print("listen = " + json.dumps(sorted(set(ports))))
+          if devs:
+              print("devices = " + json.dumps(devs))
+          cache = h.get("cache", [])
+          if not isinstance(cache, list) or len(cache) > 32 or not all(isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", c) and c not in (".", "..") and not c.endswith(".toml") for c in cache):
+              sys.exit("package.metadata.homecore.cache must be a list of up to 32 names of files or folders beside the settings (no paths, no .toml)")
+          if cache:
+              print("cache = " + json.dumps(cache))
+          ' "$MANIFEST")"
+          fi
           # `[package.metadata.homecore] single_instance = true`: the plugin runs
           # once per homeCore (ESPresense, whose nodes speak one fixed branch).
           # Core refuses a second copy; the registry hides "Add another".
@@ -975,6 +1002,7 @@ jobs:
           printf 'id = "%s"\nname = "%s"\nversion = "%s"\nbinary = "%s"\n' \
             "$ID" "$NAME" "$VER" "$BIN" > "$stage/plugin.toml"
           [ -z "$TOPICS_LINE" ] || echo "$TOPICS_LINE" >> "$stage/plugin.toml"
+          [ -z "$ASKS_LINES" ] || echo "$ASKS_LINES" >> "$stage/plugin.toml"
           [ "$SINGLE" != "true" ] || echo "single_instance = true" >> "$stage/plugin.toml"
           CONTENTS=(plugin.toml "$BIN")
           UI_SRC="${{ inputs.source_dir }}/ui"
