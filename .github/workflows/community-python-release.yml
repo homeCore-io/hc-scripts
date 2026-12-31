@@ -1,0 +1,392 @@
+# Reusable release workflow for a third-party homeCore plugin written in
+# Python, to be listed in the homeCore community plugins (plugins.homecore.io).
+#
+# On a `v*` tag it:
+#   1. builds one hermetic package per CPU with build-python-artifact.sh, the
+#      script the official Python plugins are built with: the plugin, the SDK
+#      and every dependency as wheels and nothing else (a dependency with no
+#      wheel for the platform stops the build), named
+#      `plugin.<name>-<version>-python-<abi>-<arch>.tar.zst`;
+#   2. installs the x86_64 one offline and runs it as a plugin runtime would,
+#      on the Python homeCore's registry lists for that minor, against a
+#      scratch broker (smoke-python-artifact.sh). The aarch64 one is built
+#      and resolved but not run here, and the release notes say so;
+#   3. writes `homecore-plugin.json`, the manifest the community plugins site reads,
+#      with "runtime": "python", the "abi", what the plugin asks for, and one
+#      file per CPU;
+#   4. creates the GitHub Release in the author's own repo and uploads the
+#      packages (and icons), then the manifest last.
+#
+# It talks to nobody but the author's repo and the SDK's, and reads
+# homeCore's public registry index once to find the Python a runtime will run
+# the plugin on. No registry dispatch, no secret of homeCore's, no token but
+# the workflow's own. `workflow_dispatch` (or any run that is not a tag)
+# builds, runs the package and stops.
+#
+# What homeCore holds the package to (see the site's CONTRIBUTING.md): it
+# brings everything it needs as wheels, nothing is downloaded or built when
+# it is installed, it runs on homeCore's own Python, and it runs contained
+# with what `asks` lists and nothing more.
+#
+# Caller, in the plugin's repo, .github/workflows/release.yml:
+#
+#   name: Release
+#   on:
+#     push:
+#       tags: ['v*']
+#     workflow_dispatch:
+#   permissions:
+#     contents: write
+#   jobs:
+#     release:
+#       uses: homeCore-io/hc-scripts/.github/workflows/community-python-release.yml@main
+#       with:
+#         plugin_dir: .
+#
+# The plugin's details come from its pyproject.toml:
+#
+#   [project]
+#   version = "1.0.0"                 # must equal the tag, without the v
+#
+#   [tool.homecore]
+#   id         = "plugin.enphase"     # the id registered in the site
+#   name       = "Enphase"
+#   entrypoint = "hc_enphase.main"    # the module a runtime runs
+#   min_core   = "0.3.26"             # optional
+#   single_instance = false           # optional
+#   listen     = [8765]               # optional: TCP ports it listens on
+#   devices    = ["/dev/ttyUSB0"]     # optional: device files it opens
+#   icon       = "icon.svg"           # optional
+#   icon_dark  = "icon-dark.svg"      # optional
+
+name: community-python-release
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+on:
+  workflow_call:
+    inputs:
+      plugin_dir:
+        description: 'Directory holding the plugin pyproject.toml.'
+        required: true
+        type: string
+      python_version:
+        description: 'Python minor to build for, such as 3.13. Must be one homeCore lists an interpreter for.'
+        required: false
+        default: '3.15'
+        type: string
+      manylinux:
+        description: 'manylinux baseline recorded in the ABI tag.'
+        required: false
+        default: 'manylinux_2_28'
+        type: string
+      sdk_repo:
+        description: 'Python SDK repository.'
+        required: false
+        default: 'homeCore-io/hc-plugin-sdk-py'
+        type: string
+      sdk_ref:
+        description: >-
+          SDK tag built into the package. It is on no package index, so this
+          is what says which SDK the plugin ships; match the pin in
+          pyproject.toml.
+        required: false
+        default: 'v0.5.19'
+        type: string
+      tag_prefix:
+        description: >-
+          For a repo that releases several plugins: the part of the tag before
+          v, such as "hc-enphase-" for tags like hc-enphase-v1.0.0. Empty for
+          plain v1.0.0 tags.
+        required: false
+        default: ''
+        type: string
+      registry_index_url:
+        description: "homeCore's registry index, read to find the Python a runtime will use."
+        required: false
+        default: 'https://homeCore-io.github.io/registry/index.json'
+        type: string
+      scripts_ref:
+        description: >-
+          Branch or tag of hc-scripts the build scripts are taken from. Leave
+          it alone unless you call this workflow from another ref than main:
+          then name the same ref here.
+        required: false
+        default: 'main'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Build one package per CPU. The x86_64 one is installed and run.
+  # ---------------------------------------------------------------------------
+  build:
+    name: build ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    outputs:
+      release: ${{ steps.tag.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # A tag makes a release, and must say the version pyproject.toml says:
+      # the package and the site's listing carry pyproject's.
+      - name: Check the tag matches the pyproject version
+        id: tag
+        env:
+          REF: ${{ github.ref }}
+          TAG: ${{ github.ref_name }}
+          PREFIX: ${{ inputs.tag_prefix }}
+          PLUGIN_DIR: ${{ inputs.plugin_dir }}
+        run: |
+          set -euo pipefail
+          [ -f "$PLUGIN_DIR/pyproject.toml" ] || { echo "::error::$PLUGIN_DIR/pyproject.toml does not exist. Set plugin_dir to the plugin's folder."; exit 1; }
+          case "$REF" in
+            "refs/tags/${PREFIX}v"*) ;;
+            *) echo "Not a ${PREFIX}v* tag: building and running the package, releasing nothing."
+               echo "release=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          py_version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])' "$PLUGIN_DIR/pyproject.toml")"
+          if [ "$TAG" != "${PREFIX}v${py_version}" ]; then
+            echo "::error file=$PLUGIN_DIR/pyproject.toml::The tag is $TAG and pyproject.toml says version $py_version. Set [project] version to ${TAG#"${PREFIX}v"} and tag again, or tag ${PREFIX}v${py_version}."
+            exit 1
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the SDK at its pinned tag
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.sdk_repo }}
+          ref: ${{ inputs.sdk_ref }}
+          path: .sdk
+
+      - uses: actions/checkout@v7
+        with:
+          repository: homeCore-io/hc-scripts
+          ref: ${{ inputs.scripts_ref }}
+          path: .hc-scripts
+
+      # The build script provisions the target interpreter itself.
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      # The Python a runtime will run this on: the newest patch of the minor
+      # in homeCore's signed index. A public read; fails here, before
+      # building, when homeCore has none, since no house could then run it.
+      - name: Get the interpreter it will run on
+        id: interp
+        env:
+          INDEX_URL: ${{ inputs.registry_index_url }}
+          PY: ${{ inputs.python_version }}
+        run: |
+          set -euo pipefail
+          series="cp$(echo "$PY" | tr -d .)"
+          curl -fsSL --max-time 60 -H 'Cache-Control: no-cache' "${INDEX_URL}?cb=${GITHUB_RUN_ID}" -o index.json
+          pick="$(jq -c --arg s "$series" '
+            [.interpreters[]? | select(.kind == "python" and .abi == $s and .os == "linux" and .arch == "x86_64")]
+            | sort_by(.version | split(".") | map(tonumber)) | last // empty' index.json)"
+          if [ -z "$pick" ]; then
+            listed="$(jq -r '[.interpreters[]? | select(.kind == "python") | .version | split(".")[:2] | join(".")] | unique | join(", ")' index.json)"
+            echo "::error::Python ${PY} has no interpreter in homeCore's registry, so no runtime could run this plugin. Set python_version to one of: ${listed:-none}"
+            exit 1
+          fi
+          url="$(jq -r .url <<<"$pick")"; sha="$(jq -r .sha256 <<<"$pick")"; ver="$(jq -r .version <<<"$pick")"
+          curl -fsSL --max-time 300 "$url" -o interp.tar.zst
+          echo "${sha}  interp.tar.zst" | sha256sum -c -
+          mkdir -p .interp && tar --zstd -xf interp.tar.zst -C .interp
+          echo "Runs on Python ${ver} (${series})"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the package
+        id: build
+        run: |
+          .hc-scripts/build-python-artifact.sh \
+            --plugin "${{ inputs.plugin_dir }}" \
+            --sdk .sdk \
+            --python-version "${{ inputs.python_version }}" \
+            --abi "cp$(echo '${{ inputs.python_version }}' | tr -d .)-${{ inputs.manylinux }}" \
+            --arch "${{ matrix.arch }}" \
+            --out dist
+
+      # Checked here against the rules the community plugins site applies, so a
+      # release the site would refuse fails now, with the reason.
+      - name: Write and check the plugin's details
+        env:
+          PLUGIN_ID: ${{ steps.build.outputs.plugin_id }}
+          VERSION: ${{ steps.build.outputs.version }}
+          ABI: ${{ steps.build.outputs.abi }}
+          MIN_CORE: ${{ steps.build.outputs.min_core }}
+          SINGLE_INSTANCE: ${{ steps.build.outputs.single_instance }}
+          LISTEN: ${{ steps.build.outputs.listen }}
+          DEVICES: ${{ steps.build.outputs.devices }}
+          ARTIFACT: ${{ steps.build.outputs.artifact }}
+          ARCH: ${{ matrix.arch }}
+          PLUGIN_DIR: ${{ inputs.plugin_dir }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, sys
+
+          def fail(msg):
+              print(f"::error file={os.environ['PLUGIN_DIR']}/pyproject.toml::{msg}")
+              sys.exit(1)
+
+          e = os.environ
+          pid, version, abi, arch = e["PLUGIN_ID"], e["VERSION"], e["ABI"], e["ARCH"]
+          if not re.fullmatch(r"plugin\.[a-z0-9][a-z0-9-]{0,31}", pid):
+              fail(f"The plugin id `{pid}` is not plugin.<name> with a name of a-z, 0-9 and - (32 at most). Set [tool.homecore] id.")
+          if re.search(r"homecore|official", re.sub(r"[^a-z0-9]", "", pid)):
+              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community plugins site refuses.")
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?", version):
+              fail(f"The version is `{version}`. The community plugins site lists MAJOR.MINOR.PATCH versions "
+                   "(a pre-release part such as -rc1 is allowed, build metadata after + is not).")
+          # The interpreter series, one dash, a platform with no dash in it:
+          # homeCore refuses anything else.
+          if not re.fullmatch(r"cp[0-9]{2,4}-[a-z0-9_.]{1,39}", abi):
+              fail(f"The ABI tag is `{abi}`, which is not cp<minor>-<platform> such as cp313-manylinux_2_28. Check the manylinux input.")
+          min_core = e.get("MIN_CORE", "")
+          if min_core and not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", min_core):
+              fail(f"[tool.homecore] min_core is `{min_core}`. Give the oldest homeCore it runs on as MAJOR.MINOR.PATCH, or leave it out.")
+          listen, devices = json.loads(e.get("LISTEN") or "[]"), json.loads(e.get("DEVICES") or "[]")
+          if len(listen) > 8:
+              fail("[tool.homecore] listen lists more than 8 ports; the community plugins site lists up to 8.")
+          if len(devices) > 8 or not all(re.fullmatch(r"/dev/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._:-]+){0,4}", d) for d in devices):
+              fail("[tool.homecore] devices must be up to 8 device paths under /dev/, such as \"/dev/ttyUSB0\".")
+          details = {"id": pid, "version": version, "min_core": min_core, "runtime": "python", "abi": abi,
+                     "single_instance": e.get("SINGLE_INSTANCE") == "true",
+                     "asks": {"devices": devices, "listen": listen},
+                     "arch": arch, "file": os.path.basename(e["ARTIFACT"])}
+          with open(f"dist/plugin-details-{arch}.json", "w") as f:
+              json.dump(details, f, indent=2)
+          print(json.dumps(details, indent=2))
+          PY
+
+      # On this runner's own CPU the package is installed offline and the
+      # plugin has to register; on the other it is skipped, and said so.
+      - name: Start a scratch broker
+        if: matrix.arch == 'x86_64'
+        run: |
+          # Google's mirror of Docker Hub first: Docker Hub limits anonymous pulls
+          # from GitHub's runners. Docker Hub's own copy is the fallback.
+          MQ=mirror.gcr.io/library/eclipse-mosquitto:2
+          docker pull "$MQ" || { echo "::warning::$MQ couldn't be pulled; using Docker Hub's"; MQ=eclipse-mosquitto:2; }
+          docker run -d --name broker -p 1883:1883 "$MQ" \
+            sh -c 'printf "listener 1883\nallow_anonymous true\n" > /m.conf && mosquitto -c /m.conf'
+          for i in $(seq 1 30); do
+            docker exec broker sh -c 'nc -z 127.0.0.1 1883' && break
+            sleep 1
+          done
+
+      - name: Install it and prove it runs
+        run: |
+          .hc-scripts/smoke-python-artifact.sh \
+            --artifact "${{ steps.build.outputs.artifact }}" \
+            --python-version "${{ inputs.python_version }}" \
+            --interpreter .interp \
+            --broker-host 127.0.0.1 --broker-port 1883
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.arch }}
+          path: |
+            dist/*.tar.zst
+            dist/*-icon.*
+            dist/*-icon-dark.*
+            dist/plugin-details-*.json
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Release: only on a tag. Writes the manifest from the very files that are
+  # uploaded, so what it states is what the site will find.
+  # ---------------------------------------------------------------------------
+  release:
+    name: GitHub Release
+    needs: build
+    if: needs.build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: 'package-*'
+          path: dist
+          merge-multiple: true
+
+      - name: Write homecore-plugin.json
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, sys
+
+          built = {}
+          for arch in ("x86_64", "aarch64"):
+              at = f"dist/plugin-details-{arch}.json"
+              if not os.path.exists(at):
+                  print(f"::error::The {arch} package was not built, so the release would be missing a CPU. Look at the build job for {arch}.")
+                  sys.exit(1)
+              built[arch] = json.load(open(at))
+              os.remove(at)
+          d = built["x86_64"]
+          same = ("id", "version", "min_core", "abi", "single_instance", "asks")
+          if any(built["aarch64"][k] != d[k] for k in same):
+              print("::error::The two builds disagree about the plugin's details. Look at both build jobs.")
+              sys.exit(1)
+          artifacts = []
+          for arch in ("x86_64", "aarch64"):
+              name = built[arch]["file"]
+              path = os.path.join("dist", name)
+              if not os.path.exists(path):
+                  print(f"::error::{name} was not built. Look at the build job for {arch}.")
+                  sys.exit(1)
+              data = open(path, "rb").read()
+              if len(data) > 128 * 1024 * 1024:
+                  print(f"::error::{name} is {len(data)} bytes; the community plugins site lists packages up to 128 MiB.")
+                  sys.exit(1)
+              artifacts.append({"os": "linux", "arch": arch, "file": name,
+                                "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+          manifest = {"manifest": 1, "id": d["id"], "version": d["version"]}
+          if d["min_core"]:
+              manifest["min_core"] = d["min_core"]
+          manifest.update(runtime="python", abi=d["abi"], single_instance=d["single_instance"],
+                          asks=d["asks"], artifacts=artifacts)
+          for key, stem in (("icon", "icon"), ("icon_dark", "icon-dark")):
+              found = [n for n in sorted(os.listdir("dist"))
+                       if n in (f'{d["id"]}-{d["version"]}-{stem}.svg', f'{d["id"]}-{d["version"]}-{stem}.png')]
+              if found:
+                  manifest[key] = {"file": found[0],
+                                   "sha256": hashlib.sha256(open(os.path.join("dist", found[0]), "rb").read()).hexdigest()}
+          with open("dist/homecore-plugin.json", "w") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      # Packages first, the manifest last: the site lists a release once it
+      # sees the manifest, and by then every file it names must be there.
+      - name: Create the release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+          fi
+          # No --clobber: a file already on the release is never replaced. The
+          # community plugins site lists the first bytes it saw for a version and
+          # refuses any others, so a fix is a new version.
+          gh release upload "$TAG" dist/*.tar.zst --repo "$GITHUB_REPOSITORY"
+          icons="$(find dist -maxdepth 1 -type f \( -name '*-icon.svg' -o -name '*-icon.png' -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) | sort)"
+          if [ -n "$icons" ]; then
+            # shellcheck disable=SC2086  (plain file names, one per line)
+            gh release upload "$TAG" $icons --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release upload "$TAG" dist/homecore-plugin.json --repo "$GITHUB_REPOSITORY"
+          echo "The aarch64 package was built and resolved but not run here: there is no arm64 runner in this workflow."
+          echo "Released. The community plugins site looks at registered repos once an hour; if this version is not listed after that, the reason is at https://plugins.homecore.io/status/index.html"

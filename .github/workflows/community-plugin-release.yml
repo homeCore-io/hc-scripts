@@ -1,0 +1,481 @@
+# Reusable release workflow for a third-party homeCore plugin written in Rust,
+# to be listed in the homeCore community plugins (plugins.homecore.io).
+#
+# On a `v*` tag it:
+#   1. builds a statically linked musl binary for linux x86_64 and aarch64,
+#      in the same rust:<version>-alpine image the official plugins use;
+#   2. packs each as `plugin.<name>-<version>-linux-<arch>.tar.zst`
+#      (plugin.toml + the binary + ui/ when the plugin carries screens), the
+#      shape homeCore installs;
+#   3. writes `homecore-plugin.json`, the manifest the community plugins site reads
+#      (see the site's CONTRIBUTING.md for every key);
+#   4. creates the GitHub Release in the author's own repo and uploads the
+#      packages, then the manifest last.
+#
+# It talks to nobody but the author's repo. No registry dispatch, no secret of
+# homeCore's, no token but the workflow's own. The community plugins site finds the
+# release by itself within the hour, downloads each package once to check the
+# sha256 the manifest states, and lists it. `workflow_dispatch` (or any run
+# that is not a tag) builds and stops, so the pipeline can be proven first.
+#
+# Where it differs from rust-release.yml, on purpose:
+#   - aarch64 is built, on GitHub's arm64 runner (ubuntu-24.04-arm) rather
+#     than under QEMU. rust-release.yml builds x86_64 only today.
+#   - no tar.gz archive, no container image, no registry.
+#
+# Caller, in the plugin's repo, .github/workflows/release.yml:
+#
+#   name: Release
+#   on:
+#     push:
+#       tags: ['v*']
+#     workflow_dispatch:
+#   permissions:
+#     contents: write
+#   jobs:
+#     release:
+#       uses: homeCore-io/hc-scripts/.github/workflows/community-plugin-release.yml@main
+#       with:
+#         binary_name: hc-shelly
+#
+# The plugin's details come from its Cargo.toml:
+#
+#   [package]
+#   version = "0.1.0"                 # must equal the tag, without the v
+#
+#   [package.metadata.homecore]
+#   id       = "plugin.shelly"        # default: plugin.<binary_name without hc->
+#   name     = "Shelly Dimmer"        # default: the id's name, capitalized
+#   min_core = "0.3.26"               # optional: oldest homeCore it runs on
+#   single_instance = false           # optional
+#   devices  = ["/dev/ttyUSB0"]       # optional: device files it opens
+#   listen   = [8765]                 # optional: TCP ports it listens on
+#   icon     = "icon.svg"             # optional: its icon, SVG or PNG
+#   icon_dark = "icon-dark.svg"       # optional: the one for dark backgrounds
+#   cache    = [".tile-cache"]        # optional: files beside its settings
+#                                     # it fetches again; left out of backups
+#
+# `devices` and `listen` are what the plugin asks for beyond its own folder
+# and the network. They go into the manifest's `asks`; the person installing
+# sees them, and homeCore keeps the plugin to them.
+#
+# Node.js and Python plugins are not built here: they have their own
+# workflows beside this one, community-node-release.yml and
+# community-python-release.yml, which write this same manifest with
+# "runtime": "node" or "python" and the build's "abi".
+
+name: community-plugin-release
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+on:
+  workflow_call:
+    inputs:
+      binary_name:
+        description: 'Cargo binary target to build, such as hc-shelly.'
+        required: true
+        type: string
+      plugin_id:
+        description: >-
+          The plugin's id, such as plugin.shelly. Empty: taken from
+          [package.metadata.homecore] id, else plugin.<binary_name without hc->.
+          It must be the id registered in the community plugins site.
+        required: false
+        default: ''
+        type: string
+      source_dir:
+        description: >-
+          Directory of the plugin inside the repo, where its ui/ is looked
+          for. Empty for a repo that is one plugin.
+        required: false
+        default: ''
+        type: string
+      version_manifest:
+        description: 'Path of the Cargo.toml that carries the version and [package.metadata.homecore].'
+        required: false
+        default: 'Cargo.toml'
+        type: string
+      tag_prefix:
+        description: >-
+          For a repo that releases several plugins: the part of the tag before
+          v, such as "hc-shelly-" for tags like hc-shelly-v0.1.0. Empty for
+          plain v0.1.0 tags.
+        required: false
+        default: ''
+        type: string
+      rust_version:
+        description: 'Rust toolchain version. The default is the one the official plugins are built with.'
+        required: false
+        default: "1.101"
+        type: string
+      scripts_ref:
+        description: >-
+          Branch or tag of hc-scripts the build scripts are taken from. Leave
+          it alone unless you call this workflow from another ref than main:
+          then name the same ref here.
+        required: false
+        default: 'main'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Read the plugin's details once, and check them, before anything is built.
+  # Every value is checked here against the same rules the community plugins site
+  # applies, so a release the site would refuse fails now, with the reason.
+  # ---------------------------------------------------------------------------
+  meta:
+    name: Plugin details
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.read.outputs.id }}
+      name: ${{ steps.read.outputs.name }}
+      version: ${{ steps.read.outputs.version }}
+      release: ${{ steps.read.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read and check Cargo.toml
+        id: read
+        env:
+          MANIFEST: ${{ inputs.version_manifest }}
+          BIN: ${{ inputs.binary_name }}
+          PLUGIN_ID: ${{ inputs.plugin_id }}
+          PREFIX: ${{ inputs.tag_prefix }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [ -f "$MANIFEST" ] || { echo "::error::version_manifest '$MANIFEST' does not exist in this repo. Set it to the plugin's Cargo.toml."; exit 1; }
+          python3 - <<'PY'
+          import json, os, re, sys, tomllib
+
+          def fail(msg):
+              print(f"::error file={os.environ['MANIFEST']}::{msg}")
+              sys.exit(1)
+
+          cargo = tomllib.load(open(os.environ["MANIFEST"], "rb"))
+          pkg = cargo.get("package", {})
+          hc = pkg.get("metadata", {}).get("homecore", {})
+          binary = os.environ["BIN"]
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", binary):
+              fail(f"binary_name `{binary}` is not a plain program name.")
+
+          pid = os.environ["PLUGIN_ID"] or hc.get("id") or "plugin." + binary.removeprefix("hc-")
+          if not isinstance(pid, str) or not re.fullmatch(r"plugin\.[a-z0-9][a-z0-9-]{0,31}", pid):
+              fail(f"The plugin id `{pid}` is not plugin.<name> with a name of a-z, 0-9 and - (32 at most). "
+                   "Set id under [package.metadata.homecore].")
+          if re.search(r"homecore|official", re.sub(r"[^a-z0-9]", "", pid)):
+              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community plugins site refuses.")
+
+          version = pkg.get("version")
+          if not isinstance(version, str) or not re.fullmatch(
+                  r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?", version):
+              fail(f"package.version is `{version}`. The community plugins site lists MAJOR.MINOR.PATCH versions "
+                   "(a pre-release part such as -rc1 is allowed, build metadata after + is not). "
+                   "A workspace-inherited version is not read: write it in this Cargo.toml.")
+
+          name = hc.get("name") or pid.removeprefix("plugin.").capitalize()
+          if not isinstance(name, str) or not 2 <= len(name) <= 40 or not name.isprintable() or '"' in name or "\\" in name:
+              fail("[package.metadata.homecore] name must be 2 to 40 printable characters, without quotes or backslashes.")
+
+          min_core = hc.get("min_core", "")
+          if not isinstance(min_core, str) or (min_core and not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", min_core)):
+              fail(f"[package.metadata.homecore] min_core is `{min_core}`. Give the oldest homeCore it runs on as MAJOR.MINOR.PATCH, or leave it out.")
+          single = hc.get("single_instance", False)
+          if not isinstance(single, bool):
+              fail("[package.metadata.homecore] single_instance must be true or false.")
+
+          devices = hc.get("devices", [])
+          if (not isinstance(devices, list) or len(devices) > 8 or not all(
+                  isinstance(d, str) and re.fullmatch(r"/dev/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._:-]+){0,4}", d) and ".." not in d
+                  for d in devices)):
+              fail("[package.metadata.homecore] devices must be a list of up to 8 device paths under /dev/, such as \"/dev/ttyUSB0\".")
+          listen = hc.get("listen", [])
+          if not isinstance(listen, list) or len(listen) > 8 or not all(type(p) is int and 1 <= p <= 65535 for p in listen):
+              fail("[package.metadata.homecore] listen must be a list of up to 8 TCP port numbers, such as 8765.")
+
+          cache = hc.get("cache", [])
+          if (not isinstance(cache, list) or len(cache) > 32 or not all(
+                  isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", c)
+                  and c not in (".", "..") and not c.endswith(".toml") for c in cache)):
+              fail("[package.metadata.homecore] cache must be a list of up to 32 names of files or folders beside the settings (no paths, no .toml), such as \".tile-cache\".")
+
+          # A tag makes a release, and must say the version Cargo.toml says:
+          # the binary reports Cargo's, the site checks the tag's.
+          ref, prefix = os.environ["REF"], os.environ["PREFIX"]
+          release = ref.startswith(f"refs/tags/{prefix}v")
+          if release:
+              tag = os.environ["REF_NAME"]
+              if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", tag):
+                  fail(f"The tag `{tag}` is not letters, digits, dots, dashes and underscores, which the community plugins site needs.")
+              if tag != f"{prefix}v{version}":
+                  fail(f"The tag is {tag} and Cargo.toml says version {version}. Set the version to "
+                       f"{tag.removeprefix(prefix + 'v')} and tag again, or tag {prefix}v{version}.")
+
+          # Its icon and the one for dark backgrounds: paths inside the
+          # plugin's folder. Optional; a dark one only beside a usual one.
+          icons = {}
+          for key in ("icon", "icon_dark"):
+              v = hc.get(key, "")
+              if not isinstance(v, str) or v.startswith("/") or ".." in v:
+                  fail(f"[package.metadata.homecore] {key} must be a path inside the plugin's folder, such as \"icon.svg\".")
+              icons[key] = v
+          if icons["icon_dark"] and not icons["icon"]:
+              fail("[package.metadata.homecore] icon_dark is used only beside icon: declare both, or only icon.")
+
+          details = {"id": pid, "name": name, "version": version, "min_core": min_core,
+                     "single_instance": single, "asks": {"devices": devices, "listen": listen},
+                     "cache": cache, "icon": icons["icon"], "icon_dark": icons["icon_dark"]}
+          with open("plugin-details.json", "w") as f:
+              json.dump(details, f, indent=2)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"id={pid}\nname={name}\nversion={version}\nrelease={'true' if release else 'false'}\n")
+          print(json.dumps(details, indent=2))
+          PY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-details
+          path: plugin-details.json
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Build and pack, once per CPU, each on a runner of that CPU.
+  # ---------------------------------------------------------------------------
+  build:
+    name: linux-${{ matrix.arch }}
+    needs: meta
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            docker_platform: linux/amd64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            docker_platform: linux/arm64
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-registry-${{ matrix.arch }}-
+
+      - name: Build (musl, ${{ matrix.arch }})
+        env:
+          RUST_VERSION: ${{ inputs.rust_version }}
+          BIN: ${{ inputs.binary_name }}
+          PLATFORM: ${{ matrix.docker_platform }}
+        run: |
+          set -euo pipefail
+          # Built inside rust:alpine, as the official plugins are: a static
+          # binary that runs on any Linux, with no musl setup on the runner.
+          if [ "$RUST_VERSION" = "stable" ]; then TAG="alpine"; else TAG="${RUST_VERSION}-alpine"; fi
+          # GitHub's copy of the image first, then Google's mirror, then
+          # Docker Hub, which limits anonymous pulls from shared runners.
+          IMAGE=""
+          for candidate in "ghcr.io/rust-lang/rust:$TAG" "mirror.gcr.io/library/rust:$TAG" "rust:$TAG"; do
+            if docker pull --platform "$PLATFORM" "$candidate"; then IMAGE="$candidate"; break; fi
+            echo "::warning::$candidate couldn't be pulled; trying the next copy"
+          done
+          [ -n "$IMAGE" ] || { echo "::error::rust:$TAG couldn't be pulled from GitHub, Google's mirror or Docker Hub. Run the workflow again; if it keeps failing, check rust_version names a published Rust."; exit 1; }
+          mkdir -p "$HOME/.cargo/registry"
+          docker run --rm \
+            --platform "$PLATFORM" \
+            -e BIN="$BIN" \
+            -v "$PWD:/src" \
+            -v "$HOME/.cargo/registry:/usr/local/cargo/registry" \
+            -w /src \
+            "$IMAGE" \
+            sh -c '
+              apk add --no-cache musl-dev openssl-dev openssl-libs-static pkgconfig
+              cargo build --release --locked --bin "$BIN"
+            '
+          [ -f "target/release/$BIN" ] || { echo "::error::cargo built no target/release/$BIN. Check binary_name is a [[bin]] of this repo."; exit 1; }
+
+      # A plugin that carries its own screens (<source_dir>/ui/package.json)
+      # has them built here and packed beside its program as ui/.
+      - name: Set up Node for the plugin's UI
+        if: hashFiles(format('{0}/ui/package.json', inputs.source_dir || '.')) != ''
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-details
+          path: .details
+
+      # For stage-icon.sh, which puts the plugin's icon in the package.
+      - name: Fetch hc-scripts (for stage-icon.sh)
+        uses: actions/checkout@v7
+        with:
+          repository: homeCore-io/hc-scripts
+          ref: ${{ inputs.scripts_ref }}
+          path: .hc-scripts
+
+      - name: Pack plugin.<name>-<version>-linux-${{ matrix.arch }}.tar.zst
+        env:
+          BIN: ${{ inputs.binary_name }}
+          SOURCE_DIR: ${{ inputs.source_dir }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          # The build ran as root inside the container; copy, don't move.
+          install -m755 "target/release/$BIN" "$stage/$BIN"
+          # plugin.toml, written from the checked details. The id here must be
+          # the id the site lists the package under, or homeCore refuses it.
+          BIN="$BIN" python3 - "$stage/plugin.toml" <<'PY'
+          import json, os, sys
+          d = json.load(open(".details/plugin-details.json"))
+          lines = [f'id = "{d["id"]}"', f'name = "{d["name"]}"', f'version = "{d["version"]}"', f'binary = "{os.environ["BIN"]}"']
+          if d["single_instance"]:
+              lines.append("single_instance = true")
+          # What it asks for beyond its own folder, the same lists the
+          # manifest's `asks` carries: homeCore refuses a package that asks
+          # for more than the site said it would.
+          if d["asks"]["listen"]:
+              lines.append("listen = " + json.dumps(d["asks"]["listen"]))
+          if d["asks"]["devices"]:
+              lines.append("devices = " + json.dumps(d["asks"]["devices"]))
+          # Its caches: what no backup carries.
+          if d.get("cache"):
+              lines.append("cache = " + json.dumps(d["cache"]))
+          open(sys.argv[1], "w").write("\n".join(lines) + "\n")
+          PY
+          CONTENTS=(plugin.toml "$BIN")
+          UI_SRC="${SOURCE_DIR:-.}/ui"
+          if [ -f "$UI_SRC/package.json" ]; then
+            ( cd "$UI_SRC" && npm ci --no-audit --no-fund && npm run build )
+            [ -f "$UI_SRC/dist/manifest.json" ] || { echo "::error::$UI_SRC built no dist/manifest.json, so the plugin would declare no screens. Check its build writes dist/manifest.json."; exit 1; }
+            cp -R "$UI_SRC/dist" "$stage/ui"
+            echo 'ui = "ui"' >> "$stage/plugin.toml"
+            CONTENTS+=(ui)
+          fi
+          ID="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json"))["id"])')"
+          VER="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json"))["version"])')"
+          mkdir -p dist
+          # The icon(s): into the package as icon.<ext> / icon-dark.<ext>,
+          # named in plugin.toml (homeCore installs them from there), and
+          # beside the package as <id>-<version>-icon.<ext>, the release file
+          # the community plugins site reads for its listing. Only the cheap rules
+          # are checked here; the site and homeCore apply the rest, and an
+          # icon they refuse is left out without stopping anything.
+          ICON="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json")).get("icon",""))')"
+          ICON_DARK="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json")).get("icon_dark",""))')"
+          ICON_DIR="${SOURCE_DIR:-.}"
+          if [ -n "$ICON" ]; then
+            ICON_FILE="$(.hc-scripts/stage-icon.sh "$ICON_DIR" "$ICON" "$stage" icon dist "${ID}-${VER}")"
+            echo "icon = \"$ICON_FILE\"" >> "$stage/plugin.toml"; CONTENTS+=("$ICON_FILE")
+          fi
+          if [ -n "$ICON_DARK" ]; then
+            ICON_DARK_FILE="$(.hc-scripts/stage-icon.sh "$ICON_DIR" "$ICON_DARK" "$stage" icon-dark dist "${ID}-${VER}")"
+            echo "icon_dark = \"$ICON_DARK_FILE\"" >> "$stage/plugin.toml"; CONTENTS+=("$ICON_DARK_FILE")
+          fi
+          ART="dist/${ID}-${VER}-linux-${ARCH}.tar.zst"
+          tar --zstd -cf "$ART" -C "$stage" "${CONTENTS[@]}"
+          ls -l "$ART"
+          cat "$stage/plugin.toml"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.zst
+            dist/*-icon.*
+            dist/*-icon-dark.*
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Release: only on a tag. Writes the manifest from the very files that are
+  # uploaded, so what it states is what the site will find.
+  # ---------------------------------------------------------------------------
+  release:
+    name: GitHub Release
+    needs: [meta, build]
+    if: needs.meta.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Write homecore-plugin.json
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find artifacts -type f \( -name '*.tar.zst' -o -name '*-icon.svg' -o -name '*-icon.png' \
+            -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) -exec cp -n {} dist/ \;
+          python3 - <<'PY'
+          import hashlib, json, os, sys
+
+          d = json.load(open("artifacts/plugin-details/plugin-details.json"))
+          artifacts = []
+          for arch in ("x86_64", "aarch64"):
+              name = f'{d["id"]}-{d["version"]}-linux-{arch}.tar.zst'
+              path = os.path.join("dist", name)
+              if not os.path.exists(path):
+                  print(f"::error::{name} was not built, so the release would be missing a CPU. Look at the build job for linux-{arch}.")
+                  sys.exit(1)
+              data = open(path, "rb").read()
+              if len(data) > 128 * 1024 * 1024:
+                  print(f"::error::{name} is {len(data)} bytes; the community plugins site lists packages up to 128 MiB.")
+                  sys.exit(1)
+              artifacts.append({"os": "linux", "arch": arch, "file": name,
+                                "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+          manifest = {"manifest": 1, "id": d["id"], "version": d["version"]}
+          if d["min_core"]:
+              manifest["min_core"] = d["min_core"]
+          manifest.update(runtime="native", single_instance=d["single_instance"], asks=d["asks"], artifacts=artifacts)
+          # The icon(s) both builds staged (the same file from either CPU):
+          # the release file and its sha256, as the site's manifest names one.
+          for key, stem in (("icon", "icon"), ("icon_dark", "icon-dark")):
+              if not d.get(key):
+                  continue
+              found = [n for n in sorted(os.listdir("dist"))
+                       if n in (f'{d["id"]}-{d["version"]}-{stem}.svg', f'{d["id"]}-{d["version"]}-{stem}.png')]
+              if len(found) != 1:
+                  print(f"::error::[package.metadata.homecore] {key} is declared, and the build staged {len(found)} file(s) for it. Look at the Pack step.")
+                  sys.exit(1)
+              manifest[key] = {"file": found[0],
+                               "sha256": hashlib.sha256(open(os.path.join("dist", found[0]), "rb").read()).hexdigest()}
+          with open("dist/homecore-plugin.json", "w") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      # Packages first, the manifest last: the site lists a release once it
+      # sees the manifest, and by then every file it names must be there.
+      - name: Create the release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+          fi
+          # No --clobber: a file already on the release is never replaced. The
+          # community plugins site lists the first bytes it saw for a version and
+          # refuses any others, so a fix is a new version.
+          gh release upload "$TAG" dist/*.tar.zst --repo "$GITHUB_REPOSITORY"
+          icons="$(find dist -maxdepth 1 -type f \( -name '*-icon.svg' -o -name '*-icon.png' -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) | sort)"
+          if [ -n "$icons" ]; then
+            # shellcheck disable=SC2086  (plain file names, one per line)
+            gh release upload "$TAG" $icons --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release upload "$TAG" dist/homecore-plugin.json --repo "$GITHUB_REPOSITORY"
+          echo "Released. The community plugins site looks at registered repos once an hour; if this version is not listed after that, the reason is at https://plugins.homecore.io/status/index.html"

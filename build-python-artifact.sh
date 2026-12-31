@@ -159,6 +159,29 @@ print(hc.get("name", ""))
 # Runs once per homeCore (the Assistant): core installs no second copy.
 print("true" if hc.get("single_instance") is True else "")
 print(min_core)
+# What the plugin asks for beyond its own folder when it runs contained: TCP
+# ports to listen on and device files, each as a plugin.toml line. The
+# runtime reads them from the package.
+import json
+listen, devices = hc.get("listen", []), hc.get("devices", [])
+if not isinstance(listen, list) or len(listen) > 32 or not all(type(p) is int and 0 < p < 65536 for p in listen):
+    sys.exit("[tool.homecore] listen must be a list of up to 32 TCP port numbers")
+if not isinstance(devices, list) or len(devices) > 32 or not all(
+    isinstance(d, str) and len(d) <= 255 and re.fullmatch(r"/dev(/[A-Za-z0-9._:-]+)+", d)
+    and not any(part in (".", "..") for part in d.split("/")) for d in devices
+):
+    sys.exit('[tool.homecore] devices must be a list of up to 32 device files under /dev, such as ["/dev/ttyUSB0"]')
+print("listen      = " + json.dumps(sorted(set(listen))) if listen else "")
+print("devices     = " + json.dumps(devices) if devices else "")
+# Files and folders it keeps in its data folder that it fetches or makes
+# again: no backup carries them.
+cache = hc.get("cache", [])
+if not isinstance(cache, list) or len(cache) > 32 or not all(
+    isinstance(c, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", c)
+    and c not in (".", "..") and not c.endswith(".toml") for c in cache
+):
+    sys.exit('[tool.homecore] cache must be a list of up to 32 names of files or folders (no paths, no .toml), such as [".tile-cache"]')
+print("cache       = " + json.dumps(cache) if cache else "")
 # The plugin's icon and the one for dark themes, SVG or PNG: a path in the
 # plugin's folder. Optional.
 for key in ("icon", "icon_dark"):
@@ -183,8 +206,11 @@ DISPLAY_NAME="${DISPLAY_NAME:-$PLUGIN_ID}"
 # `true` when [tool.homecore] single_instance says it runs once per homeCore.
 SINGLE_INSTANCE="${META[7]:-}"
 MIN_CORE="${META[8]:-}"
-ICON="${META[9]:-}"
-ICON_DARK="${META[10]:-}"
+LISTEN_LINE="${META[9]:-}"
+DEVICES_LINE="${META[10]:-}"
+CACHE_LINE="${META[11]:-}"
+ICON="${META[12]:-}"
+ICON_DARK="${META[13]:-}"
 
 if [[ -z "$SDK_VERSION" ]]; then
   SDK_VERSION="$("$PYTHON" - "$SDK_DIR/pyproject.toml" <<'PY'
@@ -307,6 +333,19 @@ if missing:
 print(f"    {len(list(wheelhouse.glob('*.whl')))} wheels, all {len(wanted)} locked packages present")
 PY
 
+# ── 4b. Wheels, and nothing else ────────────────────────────────────────────
+# A runtime installs with `--only-binary :all:` and refuses a source's package
+# whose wheelhouse holds anything that is not a wheel: a source distribution
+# would have to be built there, which runs the package's own code at install.
+# pip was told `--only-binary=:all:` above; this says so about what is on disk.
+note "checking the wheelhouse holds only wheels"
+NOT_WHEELS="$(find "$WHEELHOUSE" -mindepth 1 ! -name '*.whl' -printf '%P\n' | sort)"
+[[ -z "$NOT_WHEELS" ]] || die "the wheelhouse holds something that is not a wheel, which no runtime installs:
+$NOT_WHEELS
+Every dependency must have a wheel for $ARCH; one that only ships a source distribution cannot be used."
+[[ -z "$(find "$WHEELHOUSE" -mindepth 1 ! -type f -print -quit)" ]] \
+  || die "the wheelhouse holds something that is not a plain file (a folder or a link); it must be wheels only"
+
 # ── The icon ────────────────────────────────────────────────────────────────
 # Optional. Into the package as icon.<ext> / icon-dark.<ext>, and beside the
 # artifact as a release asset: homeCore never opens a runtime package, so the
@@ -333,6 +372,9 @@ arch        = "$ARCH"
 entrypoint  = "$ENTRYPOINT"
 package     = "$PKG_NAME"
 sdk_version = "$SDK_VERSION"
+$LISTEN_LINE
+$DEVICES_LINE
+$CACHE_LINE
 $ICON_LINES
 EOF
 
@@ -364,6 +406,10 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "category=$CATEGORY"
     echo "single_instance=$SINGLE_INSTANCE"
     echo "min_core=$MIN_CORE"
+    # What it asks for beyond its own folder, as JSON lists: what a source's
+    # manifest carries under `asks`, the same lists plugin.toml has.
+    echo "listen=$( [[ -n "$LISTEN_LINE" ]] && echo "${LISTEN_LINE#*= }" || echo "[]" )"
+    echo "devices=$( [[ -n "$DEVICES_LINE" ]] && echo "${DEVICES_LINE#*= }" || echo "[]" )"
     # The icon(s), for the release to upload and the registry to fetch.
     if [[ -n "$ICON_FILE" ]]; then
       echo "icon=${PLUGIN_ID}-${VERSION}-${ICON_FILE}"

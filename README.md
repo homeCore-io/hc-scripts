@@ -28,6 +28,9 @@ the whole org the moment it merges to `main`.** Work on `develop`, then PR to
 | `.github/workflows/node-ci.yml` | `hc-web-svelte`'s `ci.yml` and `release.yml` (typecheck, lint, format, test, build) |
 | `.github/workflows/python-release.yml` | Python plugins' `release.yml`: a hermetic artifact a plugin runtime installs offline |
 | `.github/workflows/node-release.yml` | Node.js plugins' `release.yml`: the plugin and its `node_modules`, pure JS, one file listed for every architecture |
+| `.github/workflows/community-plugin-release.yml` | a third-party Rust plugin's `release.yml`, for the community plugins site |
+| `.github/workflows/community-node-release.yml` | the same for a Node.js plugin |
+| `.github/workflows/community-python-release.yml` | the same for a Python plugin |
 | `.github/workflows/cleanup-containers.yml` | GHCR retention |
 
 `node-ci.yml` is the TypeScript counterpart of `rust-ci.yml` and follows the
@@ -54,6 +57,18 @@ gets installed (`npm ci --omit=dev --omit=optional --ignore-scripts`), and a
 native addon anywhere in it fails the build, since one artifact serves every
 CPU. The artifact is tested on the Node the registry would place it with,
 the newest patch of `node_version` (default `24`).
+
+**Community plugin workflows.** The three `community-*-release.yml` workflows
+are for plugins that people outside homeCore publish in their own repos and
+list in the community plugins site (`plugins.homecore.io`). On a `v*` tag each builds
+the package with the same scripts the official plugins use, writes
+`homecore-plugin.json` (the manifest the site reads) and creates a GitHub
+Release in the author's repo, manifest last. They send nothing to homeCore's
+registry and use no homeCore secret; the site finds the release by itself.
+A run that is not a tag builds and stops. All three are proven: `homeCore-io/hc-example-plugin` (Rust),
+`homeCore-io/hc-example-plugin-node` and `homeCore-io/hc-example-plugin-python`
+are released with them and listed on the site. The author's side is on the docs site, "Listing a plugin in
+the community plugins site".
 
 **A plugin's icon.** `icon` and `icon_dark` (optional; a path in the plugin's
 folder, SVG or PNG) in `[package.metadata.homecore]`, `"homecore"` in
