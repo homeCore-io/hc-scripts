@@ -57,7 +57,7 @@
 #     "id": "plugin.shelly",           // the id registered in the store
 #     "name": "Shelly Dimmer",
 #     "entrypoint": "dist/index.js",
-#     "min_core": "0.3.25",            // optional
+#     "min_core": "0.3.26",            // optional
 #     "listen": [8765],                // optional: TCP ports it listens on
 #     "devices": ["/dev/ttyUSB0"],     // optional: device files it opens
 #     "engines": { "zigbee2mqtt": "2" }, // optional: programs from

@@ -61,7 +61,7 @@
 #   id         = "plugin.enphase"     # the id registered in the store
 #   name       = "Enphase"
 #   entrypoint = "hc_enphase.main"    # the module a runtime runs
-#   min_core   = "0.3.25"             # optional
+#   min_core   = "0.3.26"             # optional
 #   single_instance = false           # optional
 #   listen     = [8765]               # optional: TCP ports it listens on
 #   devices    = ["/dev/ttyUSB0"]     # optional: device files it opens

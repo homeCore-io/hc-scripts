@@ -54,7 +54,7 @@
 #   [package.metadata.homecore]
 #   id       = "plugin.shelly"        # default: plugin.<binary_name without hc->
 #   name     = "Shelly Dimmer"        # default: the id's name, capitalized
-#   min_core = "0.3.25"               # optional: oldest homeCore it runs on
+#   min_core = "0.3.26"               # optional: oldest homeCore it runs on
 #   single_instance = false           # optional
 #   devices  = ["/dev/ttyUSB0"]       # optional: device files it opens
 #   listen   = [8765]                 # optional: TCP ports it listens on
