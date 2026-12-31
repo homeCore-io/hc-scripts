@@ -1,11 +1,3 @@
-# DRAFT. THIS WORKFLOW HAS NOT BEEN RUN, NOT ONCE.
-#
-# It was written beside rust-release.yml and follows it step for step where it
-# can, but nothing here has been through GitHub Actions yet. Before telling an
-# author to use it: run it on a throwaway plugin repo, install the package it
-# makes on a sandbox homeCore, and let the community plugins site's discover.py read
-# the release. Then take this notice out.
-#
 # Reusable release workflow for a third-party homeCore plugin written in Rust,
 # to be listed in the homeCore community plugins (plugins.homecore.io).
 #
