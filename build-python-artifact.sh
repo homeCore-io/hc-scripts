@@ -334,7 +334,7 @@ print(f"    {len(list(wheelhouse.glob('*.whl')))} wheels, all {len(wanted)} lock
 PY
 
 # ── 4b. Wheels, and nothing else ────────────────────────────────────────────
-# A runtime installs with `--only-binary :all:` and refuses a store's package
+# A runtime installs with `--only-binary :all:` and refuses a source's package
 # whose wheelhouse holds anything that is not a wheel: a source distribution
 # would have to be built there, which runs the package's own code at install.
 # pip was told `--only-binary=:all:` above; this says so about what is on disk.
@@ -406,7 +406,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "category=$CATEGORY"
     echo "single_instance=$SINGLE_INSTANCE"
     echo "min_core=$MIN_CORE"
-    # What it asks for beyond its own folder, as JSON lists: what a store's
+    # What it asks for beyond its own folder, as JSON lists: what a source's
     # manifest carries under `asks`, the same lists plugin.toml has.
     echo "listen=$( [[ -n "$LISTEN_LINE" ]] && echo "${LISTEN_LINE#*= }" || echo "[]" )"
     echo "devices=$( [[ -n "$DEVICES_LINE" ]] && echo "${DEVICES_LINE#*= }" || echo "[]" )"

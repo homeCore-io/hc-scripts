@@ -3,12 +3,12 @@
 # It was written beside node-release.yml and community-plugin-release.yml and
 # follows them step for step where it can, but nothing here has been through
 # GitHub Actions yet. Before telling an author to use it: run it on a
-# throwaway plugin repo, install the package it makes from a test store onto
+# throwaway plugin repo, install the package it makes from a test source onto
 # a Node.js plugin runtime of a sandbox homeCore, and let the community
-# store's discover.py read the release. Then take this notice out.
+# site's discover.py read the release. Then take this notice out.
 #
 # Reusable release workflow for a third-party homeCore plugin written for
-# Node.js, to be listed in the homeCore community store (store.homecore.io).
+# Node.js, to be listed in the homeCore community plugins (plugins.homecore.io).
 #
 # On a `v*` tag it:
 #   1. builds one hermetic package with build-node-artifact.sh, the script the
@@ -18,7 +18,7 @@
 #   2. unpacks it and runs it as a plugin runtime would, on the Node.js
 #      homeCore's registry lists for that major, against a scratch broker
 #      (smoke-node-artifact.sh);
-#   3. writes `homecore-plugin.json`, the manifest the community store reads,
+#   3. writes `homecore-plugin.json`, the manifest the community plugins site reads,
 #      with "runtime": "node", the "abi", what the plugin asks for, and the
 #      one file listed for both CPUs;
 #   4. creates the GitHub Release in the author's own repo and uploads the
@@ -30,7 +30,7 @@
 # own. `workflow_dispatch` (or any run that is not a tag) builds, runs the
 # package and stops.
 #
-# What homeCore holds the package to (see the store's CONTRIBUTING.md): it
+# What homeCore holds the package to (see the site's CONTRIBUTING.md): it
 # brings everything it needs, nothing is installed or built when it is
 # installed, it runs on homeCore's own Node.js, and it runs contained with
 # what `asks` lists and nothing more.
@@ -54,7 +54,7 @@
 #
 #   "version": "0.2.0",                // must equal the tag, without the v
 #   "homecore": {
-#     "id": "plugin.shelly",           // the id registered in the store
+#     "id": "plugin.shelly",           // the id registered in the site
 #     "name": "Shelly Dimmer",
 #     "entrypoint": "dist/index.js",
 #     "min_core": "0.3.26",            // optional
@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # A tag makes a release, and must say the version package.json says:
-      # the package and the store's listing carry package.json's.
+      # the package and the site's listing carry package.json's.
       - name: Check the tag matches the package.json version
         id: tag
         env:
@@ -194,8 +194,8 @@ jobs:
             --abi "node${{ inputs.node_version }}-${{ inputs.platform }}" \
             --out dist
 
-      # Checked here against the rules the community store applies, so a
-      # release the store would refuse fails now, with the reason.
+      # Checked here against the rules the community plugins site applies, so a
+      # release the site would refuse fails now, with the reason.
       - name: Write and check the plugin's details
         env:
           PLUGIN_ID: ${{ steps.build.outputs.plugin_id }}
@@ -222,9 +222,9 @@ jobs:
           if not re.fullmatch(r"plugin\.[a-z0-9][a-z0-9-]{0,31}", pid):
               fail(f"The plugin id `{pid}` is not plugin.<name> with a name of a-z, 0-9 and - (32 at most). Set homecore.id.")
           if re.search(r"homecore|official", re.sub(r"[^a-z0-9]", "", pid)):
-              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community store refuses.")
+              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community plugins site refuses.")
           if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?", version):
-              fail(f"The version is `{version}`. The community store lists MAJOR.MINOR.PATCH versions "
+              fail(f"The version is `{version}`. The community plugins site lists MAJOR.MINOR.PATCH versions "
                    "(a pre-release part such as -rc1 is allowed, build metadata after + is not).")
           # The interpreter series, one dash, a platform with no dash in it:
           # homeCore refuses anything else.
@@ -235,7 +235,7 @@ jobs:
               fail(f"homecore.min_core is `{min_core}`. Give the oldest homeCore it runs on as MAJOR.MINOR.PATCH, or leave it out.")
           listen, devices = json.loads(e.get("LISTEN") or "[]"), json.loads(e.get("DEVICES") or "[]")
           if len(listen) > 8:
-              fail("homecore.listen lists more than 8 ports; the community store lists up to 8.")
+              fail("homecore.listen lists more than 8 ports; the community plugins site lists up to 8.")
           if len(devices) > 8 or not all(re.fullmatch(r"/dev/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._:-]+){0,4}", d) for d in devices):
               fail("homecore.devices must be up to 8 device paths under /dev/, such as \"/dev/ttyUSB0\".")
           engines = []
@@ -243,10 +243,10 @@ jobs:
               kind, _, series = pair.partition(":")
               engines.append({"kind": kind, "series": series})
           if len(engines) > 4:
-              fail("homecore.engines lists more than 4 programs; the community store lists up to 4.")
+              fail("homecore.engines lists more than 4 programs; the community plugins site lists up to 4.")
           if e.get("TOPICS"):
-              fail("homecore.topics is set, and the community store cannot list a plugin that owns MQTT topics of its own yet. "
-                   "Open an issue on the store before releasing.")
+              fail("homecore.topics is set, and the community plugins site cannot list a plugin that owns MQTT topics of its own yet. "
+                   "Open an issue on the site before releasing.")
           details = {"id": pid, "version": version, "min_core": min_core, "runtime": "node", "abi": abi,
                      "engines": engines, "asks": {"devices": devices, "listen": listen},
                      "file": os.path.basename(e["ARTIFACT"])}
@@ -287,7 +287,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Release: only on a tag. Writes the manifest from the very files that are
-  # uploaded, so what it states is what the store will find.
+  # uploaded, so what it states is what the site will find.
   # ---------------------------------------------------------------------------
   release:
     name: GitHub Release
@@ -316,7 +316,7 @@ jobs:
               sys.exit(1)
           data = open(path, "rb").read()
           if len(data) > 128 * 1024 * 1024:
-              print(f"::error::{d['file']} is {len(data)} bytes; the community store lists packages up to 128 MiB.")
+              print(f"::error::{d['file']} is {len(data)} bytes; the community plugins site lists packages up to 128 MiB.")
               sys.exit(1)
           sha = hashlib.sha256(data).hexdigest()
           manifest = {"manifest": 1, "id": d["id"], "version": d["version"]}
@@ -341,7 +341,7 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
-      # Packages first, the manifest last: the store lists a release once it
+      # Packages first, the manifest last: the site lists a release once it
       # sees the manifest, and by then every file it names must be there.
       - name: Create the release and upload
         env:
@@ -353,7 +353,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
           fi
           # No --clobber: a file already on the release is never replaced. The
-          # community store lists the first bytes it saw for a version and
+          # community plugins site lists the first bytes it saw for a version and
           # refuses any others, so a fix is a new version.
           gh release upload "$TAG" dist/*.tar.zst --repo "$GITHUB_REPOSITORY"
           icons="$(find dist -maxdepth 1 -type f \( -name '*-icon.svg' -o -name '*-icon.png' -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) | sort)"
@@ -362,4 +362,4 @@ jobs:
             gh release upload "$TAG" $icons --repo "$GITHUB_REPOSITORY"
           fi
           gh release upload "$TAG" dist/homecore-plugin.json --repo "$GITHUB_REPOSITORY"
-          echo "Released. The community store looks at registered repos once an hour; if this version is not listed after that, the reason is at https://store.homecore.io/status/index.html"
+          echo "Released. The community plugins site looks at registered repos once an hour; if this version is not listed after that, the reason is at https://plugins.homecore.io/status/index.html"

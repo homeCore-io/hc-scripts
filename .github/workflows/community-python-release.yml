@@ -3,12 +3,12 @@
 # It was written beside python-release.yml and community-plugin-release.yml
 # and follows them step for step where it can, but nothing here has been
 # through GitHub Actions yet. Before telling an author to use it: run it on a
-# throwaway plugin repo, install the packages it makes from a test store onto
+# throwaway plugin repo, install the packages it makes from a test source onto
 # a Python plugin runtime of a sandbox homeCore, and let the community
-# store's discover.py read the release. Then take this notice out.
+# site's discover.py read the release. Then take this notice out.
 #
 # Reusable release workflow for a third-party homeCore plugin written in
-# Python, to be listed in the homeCore community store (store.homecore.io).
+# Python, to be listed in the homeCore community plugins (plugins.homecore.io).
 #
 # On a `v*` tag it:
 #   1. builds one hermetic package per CPU with build-python-artifact.sh, the
@@ -20,7 +20,7 @@
 #      on the Python homeCore's registry lists for that minor, against a
 #      scratch broker (smoke-python-artifact.sh). The aarch64 one is built
 #      and resolved but not run here, and the release notes say so;
-#   3. writes `homecore-plugin.json`, the manifest the community store reads,
+#   3. writes `homecore-plugin.json`, the manifest the community plugins site reads,
 #      with "runtime": "python", the "abi", what the plugin asks for, and one
 #      file per CPU;
 #   4. creates the GitHub Release in the author's own repo and uploads the
@@ -32,7 +32,7 @@
 # the workflow's own. `workflow_dispatch` (or any run that is not a tag)
 # builds, runs the package and stops.
 #
-# What homeCore holds the package to (see the store's CONTRIBUTING.md): it
+# What homeCore holds the package to (see the site's CONTRIBUTING.md): it
 # brings everything it needs as wheels, nothing is downloaded or built when
 # it is installed, it runs on homeCore's own Python, and it runs contained
 # with what `asks` lists and nothing more.
@@ -58,7 +58,7 @@
 #   version = "1.0.0"                 # must equal the tag, without the v
 #
 #   [tool.homecore]
-#   id         = "plugin.enphase"     # the id registered in the store
+#   id         = "plugin.enphase"     # the id registered in the site
 #   name       = "Enphase"
 #   entrypoint = "hc_enphase.main"    # the module a runtime runs
 #   min_core   = "0.3.26"             # optional
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # A tag makes a release, and must say the version pyproject.toml says:
-      # the package and the store's listing carry pyproject's.
+      # the package and the site's listing carry pyproject's.
       - name: Check the tag matches the pyproject version
         id: tag
         env:
@@ -214,8 +214,8 @@ jobs:
             --arch "${{ matrix.arch }}" \
             --out dist
 
-      # Checked here against the rules the community store applies, so a
-      # release the store would refuse fails now, with the reason.
+      # Checked here against the rules the community plugins site applies, so a
+      # release the site would refuse fails now, with the reason.
       - name: Write and check the plugin's details
         env:
           PLUGIN_ID: ${{ steps.build.outputs.plugin_id }}
@@ -242,9 +242,9 @@ jobs:
           if not re.fullmatch(r"plugin\.[a-z0-9][a-z0-9-]{0,31}", pid):
               fail(f"The plugin id `{pid}` is not plugin.<name> with a name of a-z, 0-9 and - (32 at most). Set [tool.homecore] id.")
           if re.search(r"homecore|official", re.sub(r"[^a-z0-9]", "", pid)):
-              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community store refuses.")
+              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community plugins site refuses.")
           if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?", version):
-              fail(f"The version is `{version}`. The community store lists MAJOR.MINOR.PATCH versions "
+              fail(f"The version is `{version}`. The community plugins site lists MAJOR.MINOR.PATCH versions "
                    "(a pre-release part such as -rc1 is allowed, build metadata after + is not).")
           # The interpreter series, one dash, a platform with no dash in it:
           # homeCore refuses anything else.
@@ -255,7 +255,7 @@ jobs:
               fail(f"[tool.homecore] min_core is `{min_core}`. Give the oldest homeCore it runs on as MAJOR.MINOR.PATCH, or leave it out.")
           listen, devices = json.loads(e.get("LISTEN") or "[]"), json.loads(e.get("DEVICES") or "[]")
           if len(listen) > 8:
-              fail("[tool.homecore] listen lists more than 8 ports; the community store lists up to 8.")
+              fail("[tool.homecore] listen lists more than 8 ports; the community plugins site lists up to 8.")
           if len(devices) > 8 or not all(re.fullmatch(r"/dev/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._:-]+){0,4}", d) for d in devices):
               fail("[tool.homecore] devices must be up to 8 device paths under /dev/, such as \"/dev/ttyUSB0\".")
           details = {"id": pid, "version": version, "min_core": min_core, "runtime": "python", "abi": abi,
@@ -303,7 +303,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Release: only on a tag. Writes the manifest from the very files that are
-  # uploaded, so what it states is what the store will find.
+  # uploaded, so what it states is what the site will find.
   # ---------------------------------------------------------------------------
   release:
     name: GitHub Release
@@ -347,7 +347,7 @@ jobs:
                   sys.exit(1)
               data = open(path, "rb").read()
               if len(data) > 128 * 1024 * 1024:
-                  print(f"::error::{name} is {len(data)} bytes; the community store lists packages up to 128 MiB.")
+                  print(f"::error::{name} is {len(data)} bytes; the community plugins site lists packages up to 128 MiB.")
                   sys.exit(1)
               artifacts.append({"os": "linux", "arch": arch, "file": name,
                                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
@@ -368,7 +368,7 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
-      # Packages first, the manifest last: the store lists a release once it
+      # Packages first, the manifest last: the site lists a release once it
       # sees the manifest, and by then every file it names must be there.
       - name: Create the release and upload
         env:
@@ -380,7 +380,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
           fi
           # No --clobber: a file already on the release is never replaced. The
-          # community store lists the first bytes it saw for a version and
+          # community plugins site lists the first bytes it saw for a version and
           # refuses any others, so a fix is a new version.
           gh release upload "$TAG" dist/*.tar.zst --repo "$GITHUB_REPOSITORY"
           icons="$(find dist -maxdepth 1 -type f \( -name '*-icon.svg' -o -name '*-icon.png' -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) | sort)"
@@ -390,4 +390,4 @@ jobs:
           fi
           gh release upload "$TAG" dist/homecore-plugin.json --repo "$GITHUB_REPOSITORY"
           echo "The aarch64 package was built and resolved but not run here: there is no arm64 runner in this workflow."
-          echo "Released. The community store looks at registered repos once an hour; if this version is not listed after that, the reason is at https://store.homecore.io/status/index.html"
+          echo "Released. The community plugins site looks at registered repos once an hour; if this version is not listed after that, the reason is at https://plugins.homecore.io/status/index.html"

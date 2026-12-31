@@ -3,11 +3,11 @@
 # It was written beside rust-release.yml and follows it step for step where it
 # can, but nothing here has been through GitHub Actions yet. Before telling an
 # author to use it: run it on a throwaway plugin repo, install the package it
-# makes on a sandbox homeCore, and let the community store's discover.py read
+# makes on a sandbox homeCore, and let the community plugins site's discover.py read
 # the release. Then take this notice out.
 #
 # Reusable release workflow for a third-party homeCore plugin written in Rust,
-# to be listed in the homeCore community store (store.homecore.io).
+# to be listed in the homeCore community plugins (plugins.homecore.io).
 #
 # On a `v*` tag it:
 #   1. builds a statically linked musl binary for linux x86_64 and aarch64,
@@ -15,13 +15,13 @@
 #   2. packs each as `plugin.<name>-<version>-linux-<arch>.tar.zst`
 #      (plugin.toml + the binary + ui/ when the plugin carries screens), the
 #      shape homeCore installs;
-#   3. writes `homecore-plugin.json`, the manifest the community store reads
-#      (see the store's CONTRIBUTING.md for every key);
+#   3. writes `homecore-plugin.json`, the manifest the community plugins site reads
+#      (see the site's CONTRIBUTING.md for every key);
 #   4. creates the GitHub Release in the author's own repo and uploads the
 #      packages, then the manifest last.
 #
 # It talks to nobody but the author's repo. No registry dispatch, no secret of
-# homeCore's, no token but the workflow's own. The community store finds the
+# homeCore's, no token but the workflow's own. The community plugins site finds the
 # release by itself within the hour, downloads each package once to check the
 # sha256 the manifest states, and lists it. `workflow_dispatch` (or any run
 # that is not a tag) builds and stops, so the pipeline can be proven first.
@@ -88,7 +88,7 @@ on:
         description: >-
           The plugin's id, such as plugin.shelly. Empty: taken from
           [package.metadata.homecore] id, else plugin.<binary_name without hc->.
-          It must be the id registered in the community store.
+          It must be the id registered in the community plugins site.
         required: false
         default: ''
         type: string
@@ -124,8 +124,8 @@ permissions:
 jobs:
   # ---------------------------------------------------------------------------
   # Read the plugin's details once, and check them, before anything is built.
-  # Every value is checked here against the same rules the community store
-  # applies, so a release the store would refuse fails now, with the reason.
+  # Every value is checked here against the same rules the community plugins site
+  # applies, so a release the site would refuse fails now, with the reason.
   # ---------------------------------------------------------------------------
   meta:
     name: Plugin details
@@ -169,12 +169,12 @@ jobs:
               fail(f"The plugin id `{pid}` is not plugin.<name> with a name of a-z, 0-9 and - (32 at most). "
                    "Set id under [package.metadata.homecore].")
           if re.search(r"homecore|official", re.sub(r"[^a-z0-9]", "", pid)):
-              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community store refuses.")
+              fail(f"The plugin id `{pid}` contains \"homecore\" or \"official\", which the community plugins site refuses.")
 
           version = pkg.get("version")
           if not isinstance(version, str) or not re.fullmatch(
                   r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?", version):
-              fail(f"package.version is `{version}`. The community store lists MAJOR.MINOR.PATCH versions "
+              fail(f"package.version is `{version}`. The community plugins site lists MAJOR.MINOR.PATCH versions "
                    "(a pre-release part such as -rc1 is allowed, build metadata after + is not). "
                    "A workspace-inherited version is not read: write it in this Cargo.toml.")
 
@@ -205,13 +205,13 @@ jobs:
               fail("[package.metadata.homecore] cache must be a list of up to 32 names of files or folders beside the settings (no paths, no .toml), such as \".tile-cache\".")
 
           # A tag makes a release, and must say the version Cargo.toml says:
-          # the binary reports Cargo's, the store checks the tag's.
+          # the binary reports Cargo's, the site checks the tag's.
           ref, prefix = os.environ["REF"], os.environ["PREFIX"]
           release = ref.startswith(f"refs/tags/{prefix}v")
           if release:
               tag = os.environ["REF_NAME"]
               if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", tag):
-                  fail(f"The tag `{tag}` is not letters, digits, dots, dashes and underscores, which the community store needs.")
+                  fail(f"The tag `{tag}` is not letters, digits, dots, dashes and underscores, which the community plugins site needs.")
               if tag != f"{prefix}v{version}":
                   fail(f"The tag is {tag} and Cargo.toml says version {version}. Set the version to "
                        f"{tag.removeprefix(prefix + 'v')} and tag again, or tag {prefix}v{version}.")
@@ -334,7 +334,7 @@ jobs:
           # The build ran as root inside the container; copy, don't move.
           install -m755 "target/release/$BIN" "$stage/$BIN"
           # plugin.toml, written from the checked details. The id here must be
-          # the id the store lists the package under, or homeCore refuses it.
+          # the id the site lists the package under, or homeCore refuses it.
           BIN="$BIN" python3 - "$stage/plugin.toml" <<'PY'
           import json, os, sys
           d = json.load(open(".details/plugin-details.json"))
@@ -343,7 +343,7 @@ jobs:
               lines.append("single_instance = true")
           # What it asks for beyond its own folder, the same lists the
           # manifest's `asks` carries: homeCore refuses a package that asks
-          # for more than the store said it would.
+          # for more than the site said it would.
           if d["asks"]["listen"]:
               lines.append("listen = " + json.dumps(d["asks"]["listen"]))
           if d["asks"]["devices"]:
@@ -368,8 +368,8 @@ jobs:
           # The icon(s): into the package as icon.<ext> / icon-dark.<ext>,
           # named in plugin.toml (homeCore installs them from there), and
           # beside the package as <id>-<version>-icon.<ext>, the release file
-          # the community store reads for its listing. Only the cheap rules
-          # are checked here; the store and homeCore apply the rest, and an
+          # the community plugins site reads for its listing. Only the cheap rules
+          # are checked here; the site and homeCore apply the rest, and an
           # icon they refuse is left out without stopping anything.
           ICON="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json")).get("icon",""))')"
           ICON_DARK="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json")).get("icon_dark",""))')"
@@ -398,7 +398,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Release: only on a tag. Writes the manifest from the very files that are
-  # uploaded, so what it states is what the store will find.
+  # uploaded, so what it states is what the site will find.
   # ---------------------------------------------------------------------------
   release:
     name: GitHub Release
@@ -431,7 +431,7 @@ jobs:
                   sys.exit(1)
               data = open(path, "rb").read()
               if len(data) > 128 * 1024 * 1024:
-                  print(f"::error::{name} is {len(data)} bytes; the community store lists packages up to 128 MiB.")
+                  print(f"::error::{name} is {len(data)} bytes; the community plugins site lists packages up to 128 MiB.")
                   sys.exit(1)
               artifacts.append({"os": "linux", "arch": arch, "file": name,
                                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
@@ -440,7 +440,7 @@ jobs:
               manifest["min_core"] = d["min_core"]
           manifest.update(runtime="native", single_instance=d["single_instance"], asks=d["asks"], artifacts=artifacts)
           # The icon(s) both builds staged (the same file from either CPU):
-          # the release file and its sha256, as the store's manifest names one.
+          # the release file and its sha256, as the site's manifest names one.
           for key, stem in (("icon", "icon"), ("icon_dark", "icon-dark")):
               if not d.get(key):
                   continue
@@ -457,7 +457,7 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
-      # Packages first, the manifest last: the store lists a release once it
+      # Packages first, the manifest last: the site lists a release once it
       # sees the manifest, and by then every file it names must be there.
       - name: Create the release and upload
         env:
@@ -469,7 +469,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
           fi
           # No --clobber: a file already on the release is never replaced. The
-          # community store lists the first bytes it saw for a version and
+          # community plugins site lists the first bytes it saw for a version and
           # refuses any others, so a fix is a new version.
           gh release upload "$TAG" dist/*.tar.zst --repo "$GITHUB_REPOSITORY"
           icons="$(find dist -maxdepth 1 -type f \( -name '*-icon.svg' -o -name '*-icon.png' -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) | sort)"
@@ -478,4 +478,4 @@ jobs:
             gh release upload "$TAG" $icons --repo "$GITHUB_REPOSITORY"
           fi
           gh release upload "$TAG" dist/homecore-plugin.json --repo "$GITHUB_REPOSITORY"
-          echo "Released. The community store looks at registered repos once an hour; if this version is not listed after that, the reason is at https://store.homecore.io/status/index.html"
+          echo "Released. The community plugins site looks at registered repos once an hour; if this version is not listed after that, the reason is at https://plugins.homecore.io/status/index.html"

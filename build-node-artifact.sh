@@ -270,7 +270,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "engines=$ENGINES"
     echo "topics=$TOPICS"
     echo "sdk_version=$SDK_VERSION"
-    # What it asks for beyond its own folder, as JSON lists: what a store's
+    # What it asks for beyond its own folder, as JSON lists: what a source's
     # manifest carries under `asks`, the same lists plugin.toml has.
     echo "listen=$( [[ -n "$LISTEN_LINE" ]] && echo "${LISTEN_LINE#*= }" || echo "[]" )"
     echo "devices=$( [[ -n "$DEVICES_LINE" ]] && echo "${DEVICES_LINE#*= }" || echo "[]" )"
