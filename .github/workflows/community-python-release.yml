@@ -1,12 +1,3 @@
-# DRAFT. THIS WORKFLOW HAS NOT BEEN RUN, NOT ONCE.
-#
-# It was written beside python-release.yml and community-plugin-release.yml
-# and follows them step for step where it can, but nothing here has been
-# through GitHub Actions yet. Before telling an author to use it: run it on a
-# throwaway plugin repo, install the packages it makes from a test source onto
-# a Python plugin runtime of a sandbox homeCore, and let the community
-# site's discover.py read the release. Then take this notice out.
-#
 # Reusable release workflow for a third-party homeCore plugin written in
 # Python, to be listed in the homeCore community plugins (plugins.homecore.io).
 #
