@@ -129,9 +129,9 @@ on:
           deliberately rather than tracking "stable" so a new Rust major
           doesn''t silently change CI behavior. Was "stable" pre-2026-05-04
           when alpine + Rust pinning landed (BPF-2.2); 1.95 → 1.99 on
-          2026-10-18; 1.99 → 1.100 on 2026-11-21.'
+          2026-10-18; 1.99 → 1.100 on 2026-11-21; 1.100 → 1.101 on 2026-12-30.'
         required: false
-        default: "1.100"
+        default: "1.101"
         type: string
       # ─── Docker image publishing (opt-in) ────────────────────────────────
       publish_docker_image:
