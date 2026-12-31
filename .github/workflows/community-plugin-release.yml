@@ -115,7 +115,7 @@ on:
       rust_version:
         description: 'Rust toolchain version. The default is the one the official plugins are built with.'
         required: false
-        default: "1.100"
+        default: "1.101"
         type: string
 
 permissions:
