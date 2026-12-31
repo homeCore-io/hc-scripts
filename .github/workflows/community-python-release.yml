@@ -101,7 +101,7 @@ on:
           is what says which SDK the plugin ships; match the pin in
           pyproject.toml.
         required: false
-        default: 'v0.5.6'
+        default: 'v0.5.19'
         type: string
       tag_prefix:
         description: >-
@@ -115,6 +115,14 @@ on:
         description: "homeCore's registry index, read to find the Python a runtime will use."
         required: false
         default: 'https://homeCore-io.github.io/registry/index.json'
+        type: string
+      scripts_ref:
+        description: >-
+          Branch or tag of hc-scripts the build scripts are taken from. Leave
+          it alone unless you call this workflow from another ref than main:
+          then name the same ref here.
+        required: false
+        default: 'main'
         type: string
 
 permissions:
@@ -170,7 +178,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: homeCore-io/hc-scripts
-          ref: main
+          ref: ${{ inputs.scripts_ref }}
           path: .hc-scripts
 
       # The build script provisions the target interpreter itself.
