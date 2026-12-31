@@ -55,6 +55,17 @@ native addon anywhere in it fails the build, since one artifact serves every
 CPU. The artifact is tested on the Node the registry would place it with,
 the newest patch of `node_version` (default `24`).
 
+**A plugin's icon.** `icon` and `icon_dark` (optional; a path in the plugin's
+folder, SVG or PNG) in `[package.metadata.homecore]`, `"homecore"` in
+`package.json` or `[tool.homecore]`. All three release workflows call
+`stage-icon.sh`, which packs the file as `icon.<ext>` / `icon-dark.<ext>`
+(named in `plugin.toml`) and writes it beside the package as
+`<id>-<version>-icon.<ext>`; the release uploads that and names it to the
+registry (`about.icon_url`, `icon_sha256`, and the `icon_dark_` pair). The
+build fails only on a plain mistake (no such file, too large). The rules
+proper are the registry's and homeCore's, and an icon they refuse is left out
+without failing anything. See core's `docs/plugin-development.md`.
+
 ## Workspace tooling
 
 The homeCore workspace is a plain directory holding every repo at the path
