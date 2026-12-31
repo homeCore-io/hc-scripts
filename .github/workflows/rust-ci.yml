@@ -45,9 +45,9 @@ on:
           Pinned default — bump deliberately rather than tracking "stable".
           Aligned with hc-scripts/rust-release.yml + Dockerfile pins as of
           BPF-2.2 (2026-05-04); 1.95 → 1.99 on 2026-10-18; 1.99 → 1.100 on
-          2026-11-21.'
+          2026-11-21; 1.100 → 1.101 on 2026-12-30.'
         required: false
-        default: "1.100"
+        default: "1.101"
         type: string
       run_clippy:
         description: 'Run clippy with -D warnings.'
