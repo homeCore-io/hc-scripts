@@ -24,9 +24,13 @@
 # [package.metadata.homecore] does:
 #
 #   "homecore": { "id": "plugin.matter", "name": "Matter",
-#                 "category": "Devices", "ui": "ui", "min_core": "0.3.0" }
+#                 "category": "Devices", "ui": "ui", "min_core": "0.3.0",
+#                 "icon": "icon.svg", "icon_dark": "icon-dark.svg" }
 #
 # `min_core` (optional): the oldest homeCore this version runs on.
+# `icon`, `icon_dark` (optional): the plugin's icon, SVG or PNG, a path in the
+# plugin's folder. Packed as icon.<ext> and written beside the artifact for the
+# release to upload (stage-icon.sh).
 #
 # `entrypoint` there, else `main`, else index.js, is the file the runtime
 # runs. Build first (`npm ci && npm run build`); this packs what is there.
@@ -128,6 +132,10 @@ if (!Array.isArray(topics)) fail('homecore.topics must be a list such as ["zigbe
 for (const t of topics)
   if (!/^[a-z0-9_-]+$/.test(t) || t === "homecore") fail(`homecore.topics: \`${t}\` is not a topic branch (one level of a-z, 0-9, _ or -, not homecore)`);
 console.log(topics.join(","));
+for (const k of ["icon", "icon_dark"])
+  if (hc[k] != null && typeof hc[k] !== "string") fail(`homecore.${k} must be a path such as "icon.svg"`);
+console.log(one(hc.icon));
+console.log(one(hc.icon_dark));
 JS
 ) || die "could not read $PLUGIN_DIR/package.json"
 [[ ${#META[@]} -ge 7 ]] || die "could not read $PLUGIN_DIR/package.json"
@@ -142,6 +150,8 @@ UI="${META[7]:-}"
 MIN_CORE="${META[8]:-}"
 ENGINES="${META[9]:-}"
 TOPICS="${META[10]:-}"
+ICON="${META[11]:-}"
+ICON_DARK="${META[12]:-}"
 [[ "$ENTRYPOINT" != /* && "$ENTRYPOINT" != *..* ]] || die "the entrypoint must be a path inside the package, not $ENTRYPOINT"
 
 note "$PLUGIN_ID $VERSION — Node $NODE_MAJOR ($ABI), $(node -v), npm $(npm -v)"
@@ -185,6 +195,18 @@ if [[ -n "$UI" ]]; then
   UI_LINE="ui          = \"app/$UI\""
 fi
 
+# ── The icon ────────────────────────────────────────────────────────────────
+# Optional. Into the package as icon.<ext> / icon-dark.<ext>, and beside the
+# artifact as a release asset: homeCore never opens a runtime package, so the
+# registry is where it gets the icon from. See stage-icon.sh.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ICON_FILE=""; ICON_DARK_FILE=""; ICON_LINES=""
+[[ -z "$ICON" ]] || ICON_FILE="$("$HERE/stage-icon.sh" "$PLUGIN_DIR" "$ICON" "$STAGE" icon "$OUT_DIR" "${PLUGIN_ID}-${VERSION}")"
+[[ -z "$ICON_DARK" ]] || ICON_DARK_FILE="$("$HERE/stage-icon.sh" "$PLUGIN_DIR" "$ICON_DARK" "$STAGE" icon-dark "$OUT_DIR" "${PLUGIN_ID}-${VERSION}")"
+[[ -z "$ICON_DARK_FILE" || -n "$ICON_FILE" ]] || die "icon_dark is used only beside icon: declare both, or only icon"
+[[ -z "$ICON_FILE" ]] || ICON_LINES+="icon        = \"$ICON_FILE\""$'\n'
+[[ -z "$ICON_DARK_FILE" ]] || ICON_LINES+="icon_dark   = \"$ICON_DARK_FILE\""$'\n'
+
 # ── 5. The manifest ─────────────────────────────────────────────────────────
 # `arch = "any"`: the same bytes run on every CPU the Node it names runs on.
 cat > "$STAGE/plugin.toml" <<EOF
@@ -198,13 +220,14 @@ arch        = "any"
 entrypoint  = "$ENTRYPOINT"
 sdk_version = "$SDK_VERSION"
 $UI_LINE
+$ICON_LINES
 EOF
 
 # ── 6. Pack ─────────────────────────────────────────────────────────────────
 ARTIFACT="$OUT_DIR/${PLUGIN_ID}-${VERSION}-node-${ABI}.tar.zst"
 note "packing $(basename "$ARTIFACT")"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2000-01-01 00:00Z' \
-  -C "$STAGE" -cf - plugin.toml app | zstd -19 -T0 -q -o "$ARTIFACT" -f
+  -C "$STAGE" -cf - plugin.toml app ${ICON_FILE:+"$ICON_FILE"} ${ICON_DARK_FILE:+"$ICON_DARK_FILE"} | zstd -19 -T0 -q -o "$ARTIFACT" -f
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 SIZE="$(stat -c%s "$ARTIFACT")"
 
@@ -223,6 +246,15 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "engines=$ENGINES"
     echo "topics=$TOPICS"
     echo "sdk_version=$SDK_VERSION"
+    # The icon(s), for the release to upload and the registry to fetch.
+    if [[ -n "$ICON_FILE" ]]; then
+      echo "icon=${PLUGIN_ID}-${VERSION}-${ICON_FILE}"
+      echo "icon_sha256=$(sha256sum "$OUT_DIR/${PLUGIN_ID}-${VERSION}-${ICON_FILE}" | cut -d' ' -f1)"
+    fi
+    if [[ -n "$ICON_DARK_FILE" ]]; then
+      echo "icon_dark=${PLUGIN_ID}-${VERSION}-${ICON_DARK_FILE}"
+      echo "icon_dark_sha256=$(sha256sum "$OUT_DIR/${PLUGIN_ID}-${VERSION}-${ICON_DARK_FILE}" | cut -d' ' -f1)"
+    fi
   } >> "$GITHUB_OUTPUT"
 fi
 note "wrote $ARTIFACT ($(( SIZE / 1024 )) KB, sha256 $SHA, SDK $SDK_VERSION)"

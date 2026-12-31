@@ -890,6 +890,14 @@ jobs:
         with:
           node-version: 26
 
+      # For stage-icon.sh, which puts the plugin's icon in the package.
+      - name: Fetch hc-scripts (for stage-icon.sh)
+        uses: actions/checkout@v7
+        with:
+          repository: homeCore-io/hc-scripts
+          ref: main
+          path: .hc-scripts
+
       - name: Package tar.zst and attach to release
         id: pkg
         env:
@@ -955,6 +963,15 @@ jobs:
           if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
             SINGLE="$(python3 -c 'import tomllib,sys;v=tomllib.load(open(sys.argv[1],"rb")).get("package",{}).get("metadata",{}).get("homecore",{}).get("single_instance",False);print("true" if v is True else "false")' "$MANIFEST")"
           fi
+          # `[package.metadata.homecore] icon` / `icon_dark`: the plugin's icon and
+          # the one for dark themes, SVG or PNG, a path in the plugin's folder.
+          # Packed as icon.<ext> / icon-dark.<ext>, named in plugin.toml, and
+          # uploaded beside the package for the registry. Optional.
+          ICON=""; ICON_DARK=""
+          if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
+            ICON="$(python3 -c 'import tomllib,sys;v=tomllib.load(open(sys.argv[1],"rb")).get("package",{}).get("metadata",{}).get("homecore",{}).get("icon","");print(v if isinstance(v,str) else "")' "$MANIFEST")"
+            ICON_DARK="$(python3 -c 'import tomllib,sys;v=tomllib.load(open(sys.argv[1],"rb")).get("package",{}).get("metadata",{}).get("homecore",{}).get("icon_dark","");print(v if isinstance(v,str) else "")' "$MANIFEST")"
+          fi
           [ -n "$DESC" ] || echo "::warning::no package.description in ${MANIFEST:-<unset>}; this plugin will show as a bare name in the registry catalog"
 
           # Pull the binary out of the release .tar.gz (homecore/plugins/<name>/<bin>).
@@ -986,18 +1003,44 @@ jobs:
             CONTENTS+=(ui)
             echo "Packed the plugin's UI: $(find "$stage/ui" -type f | wc -l) files, $(du -sh "$stage/ui" | cut -f1)"
           fi
+          # The icon(s), beside the manifest that declares them.
+          ICON_DIR="$(dirname "${MANIFEST:-.}")"
+          icons_out="$(mktemp -d)"
+          ICON_FILE=""; ICON_DARK_FILE=""
+          [ -z "$ICON" ] || ICON_FILE="$(.hc-scripts/stage-icon.sh "$ICON_DIR" "$ICON" "$stage" icon "$icons_out" "${ID}-${VER}")"
+          [ -z "$ICON_DARK" ] || ICON_DARK_FILE="$(.hc-scripts/stage-icon.sh "$ICON_DIR" "$ICON_DARK" "$stage" icon-dark "$icons_out" "${ID}-${VER}")"
+          if [ -n "$ICON_DARK_FILE" ] && [ -z "$ICON_FILE" ]; then
+            echo "::error::icon_dark is used only beside icon: declare both, or only icon"; exit 1
+          fi
+          ICON_URL=""; ICON_SHA=""; ICON_DARK_URL=""; ICON_DARK_SHA=""
+          if [ -n "$ICON_FILE" ]; then
+            echo "icon = \"$ICON_FILE\"" >> "$stage/plugin.toml"; CONTENTS+=("$ICON_FILE")
+            ICON_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ID}-${VER}-${ICON_FILE}"
+            ICON_SHA="$(sha256sum "$icons_out/${ID}-${VER}-${ICON_FILE}" | cut -d' ' -f1)"
+          fi
+          if [ -n "$ICON_DARK_FILE" ]; then
+            echo "icon_dark = \"$ICON_DARK_FILE\"" >> "$stage/plugin.toml"; CONTENTS+=("$ICON_DARK_FILE")
+            ICON_DARK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ID}-${VER}-${ICON_DARK_FILE}"
+            ICON_DARK_SHA="$(sha256sum "$icons_out/${ID}-${VER}-${ICON_DARK_FILE}" | cut -d' ' -f1)"
+          fi
           ART="${ID}-${VER}-${PLATFORM}.tar.zst"
           tar --zstd -cf "$ART" -C "$stage" "${CONTENTS[@]}"
           SHA="$(sha256sum "$ART" | cut -d' ' -f1)"
           SIZE="$(stat -c%s "$ART")"
 
           gh release upload "$TAG" "$ART" --clobber --repo "$GITHUB_REPOSITORY"
+          for f in "$icons_out"/*; do
+            [ -f "$f" ] || continue
+            gh release upload "$TAG" "$f" --clobber --repo "$GITHUB_REPOSITORY"
+          done
 
           {
             echo "id=$ID"; echo "name=$NAME"; echo "version=$VER"
             echo "os=$OS"; echo "arch=$ARCH"; echo "sha256=$SHA"; echo "size=$SIZE"
             echo "category=$CATEGORY"; echo "min_core=$MIN_CORE"; echo "single_instance=$SINGLE"
             echo "url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ART}"
+            echo "icon_url=$ICON_URL"; echo "icon_sha256=$ICON_SHA"
+            echo "icon_dark_url=$ICON_DARK_URL"; echo "icon_dark_sha256=$ICON_DARK_SHA"
             # Heredoc form: a description is free text and may contain anything
             # except the delimiter, which `key=value` cannot survive.
             echo "description<<__HC_DESC__"; echo "$DESC"; echo "__HC_DESC__"
@@ -1049,7 +1092,11 @@ jobs:
             -F "client_payload[about][description]=${DESC}" \
             -F "client_payload[about][category]=${{ steps.pkg.outputs.category }}" \
             -F "client_payload[about][min_core]=${{ steps.pkg.outputs.min_core }}" \
-            -F "client_payload[about][single_instance]=${{ steps.pkg.outputs.single_instance }}"
+            -F "client_payload[about][single_instance]=${{ steps.pkg.outputs.single_instance }}" \
+            -f "client_payload[about][icon_url]=${{ steps.pkg.outputs.icon_url }}" \
+            -f "client_payload[about][icon_sha256]=${{ steps.pkg.outputs.icon_sha256 }}" \
+            -f "client_payload[about][icon_dark_url]=${{ steps.pkg.outputs.icon_dark_url }}" \
+            -f "client_payload[about][icon_dark_sha256]=${{ steps.pkg.outputs.icon_dark_sha256 }}"
           echo "Notified ${{ inputs.registry_repo }}: ${{ steps.pkg.outputs.id }} ${{ steps.pkg.outputs.version }}"
 
       # Phase 6: make a release prove it published.

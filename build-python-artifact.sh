@@ -159,6 +159,12 @@ print(hc.get("name", ""))
 # Runs once per homeCore (the Assistant): core installs no second copy.
 print("true" if hc.get("single_instance") is True else "")
 print(min_core)
+# The plugin's icon and the one for dark themes, SVG or PNG: a path in the
+# plugin's folder. Optional.
+for key in ("icon", "icon_dark"):
+    if not isinstance(hc.get(key, ""), str):
+        sys.exit(f"[tool.homecore] {key} must be a path such as \"icon.svg\"")
+    print(hc.get(key, ""))
 PY
 }
 
@@ -177,6 +183,8 @@ DISPLAY_NAME="${DISPLAY_NAME:-$PLUGIN_ID}"
 # `true` when [tool.homecore] single_instance says it runs once per homeCore.
 SINGLE_INSTANCE="${META[7]:-}"
 MIN_CORE="${META[8]:-}"
+ICON="${META[9]:-}"
+ICON_DARK="${META[10]:-}"
 
 if [[ -z "$SDK_VERSION" ]]; then
   SDK_VERSION="$("$PYTHON" - "$SDK_DIR/pyproject.toml" <<'PY'
@@ -299,6 +307,18 @@ if missing:
 print(f"    {len(list(wheelhouse.glob('*.whl')))} wheels, all {len(wanted)} locked packages present")
 PY
 
+# ── The icon ────────────────────────────────────────────────────────────────
+# Optional. Into the package as icon.<ext> / icon-dark.<ext>, and beside the
+# artifact as a release asset: homeCore never opens a runtime package, so the
+# registry is where it gets the icon from. See stage-icon.sh.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ICON_FILE=""; ICON_DARK_FILE=""; ICON_LINES=""
+[[ -z "$ICON" ]] || ICON_FILE="$("$HERE/stage-icon.sh" "$PLUGIN_DIR" "$ICON" "$STAGE" icon "$OUT_DIR" "${PLUGIN_ID}-${VERSION}")"
+[[ -z "$ICON_DARK" ]] || ICON_DARK_FILE="$("$HERE/stage-icon.sh" "$PLUGIN_DIR" "$ICON_DARK" "$STAGE" icon-dark "$OUT_DIR" "${PLUGIN_ID}-${VERSION}")"
+[[ -z "$ICON_DARK_FILE" || -n "$ICON_FILE" ]] || die "icon_dark is used only beside icon: declare both, or only icon"
+[[ -z "$ICON_FILE" ]] || ICON_LINES+="icon        = \"$ICON_FILE\""$'\n'
+[[ -z "$ICON_DARK_FILE" ]] || ICON_LINES+="icon_dark   = \"$ICON_DARK_FILE\""$'\n'
+
 # ── 5. The manifest ─────────────────────────────────────────────────────────
 # `package` is what the runtime resolves {plugin_wheel} from; `entrypoint` is
 # what its adapter's launch template means by one.
@@ -313,6 +333,7 @@ arch        = "$ARCH"
 entrypoint  = "$ENTRYPOINT"
 package     = "$PKG_NAME"
 sdk_version = "$SDK_VERSION"
+$ICON_LINES
 EOF
 
 # The lock ships inside the artifact. It is the only record of exactly what was
@@ -323,7 +344,8 @@ cp "$LOCK" "$STAGE/requirements.lock"
 # ── 6. Pack ─────────────────────────────────────────────────────────────────
 ARTIFACT="$OUT_DIR/${PLUGIN_ID}-${VERSION}-python-${ABI}-${ARCH}.tar.zst"
 note "packing $(basename "$ARTIFACT")"
-tar -C "$STAGE" --zstd -cf "$ARTIFACT" plugin.toml requirements.lock wheelhouse
+tar -C "$STAGE" --zstd -cf "$ARTIFACT" plugin.toml requirements.lock wheelhouse \
+  ${ICON_FILE:+"$ICON_FILE"} ${ICON_DARK_FILE:+"$ICON_DARK_FILE"}
 
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 SIZE="$(stat -c%s "$ARTIFACT")"
@@ -342,6 +364,15 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "category=$CATEGORY"
     echo "single_instance=$SINGLE_INSTANCE"
     echo "min_core=$MIN_CORE"
+    # The icon(s), for the release to upload and the registry to fetch.
+    if [[ -n "$ICON_FILE" ]]; then
+      echo "icon=${PLUGIN_ID}-${VERSION}-${ICON_FILE}"
+      echo "icon_sha256=$(sha256sum "$OUT_DIR/${PLUGIN_ID}-${VERSION}-${ICON_FILE}" | cut -d' ' -f1)"
+    fi
+    if [[ -n "$ICON_DARK_FILE" ]]; then
+      echo "icon_dark=${PLUGIN_ID}-${VERSION}-${ICON_DARK_FILE}"
+      echo "icon_dark_sha256=$(sha256sum "$OUT_DIR/${PLUGIN_ID}-${VERSION}-${ICON_DARK_FILE}" | cut -d' ' -f1)"
+    fi
   } >> "$GITHUB_OUTPUT"
 fi
 

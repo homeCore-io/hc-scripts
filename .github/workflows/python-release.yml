@@ -239,6 +239,8 @@ jobs:
           name: artifact-${{ matrix.arch }}
           path: |
             dist/*.tar.zst
+            dist/*-icon.*
+            dist/*-icon-dark.*
           if-no-files-found: error
 
       - name: Record what this build produced
@@ -291,7 +293,10 @@ jobs:
       - name: GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          files: incoming/*.tar.zst
+          files: |
+            incoming/*.tar.zst
+            incoming/*-icon.*
+            incoming/*-icon-dark.*
           body_path: notes.md
 
       # Dispatching is not publishing, so this ends by reading the served index
@@ -316,6 +321,16 @@ jobs:
             echo "::error::REGISTRY_DISPATCH_PAT is not set, so this plugin will NOT be installable, but publish_registry is true — which asked for exactly that."
             exit 1
           fi
+          # The plugin's icon(s), when the build made any (stage-icon.sh):
+          # release assets the registry fetches, checks and lists.
+          icon_fields=()
+          for theme in icon icon-dark; do
+            f="$(find incoming -maxdepth 1 -type f \( -name "${PLUGIN_ID}-${VERSION}-${theme}.svg" -o -name "${PLUGIN_ID}-${VERSION}-${theme}.png" \) -print -quit)"
+            [ -n "$f" ] || continue
+            key="${theme//-/_}"
+            icon_fields+=(-f "client_payload[about][${key}_url]=${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/$(basename "$f")")
+            icon_fields+=(-f "client_payload[about][${key}_sha256]=$(sha256sum "$f" | cut -d' ' -f1)")
+          done
           for m in incoming/*.meta; do
             . "$m"
             url="${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/${PLUGIN_ID}-${VERSION}-python-${ABI}-${arch}.tar.zst"
@@ -337,7 +352,8 @@ jobs:
               -F "client_payload[about][description]=${DESCRIPTION}" \
               -F "client_payload[about][category]=${CATEGORY}" \
               -f "client_payload[about][single_instance]=${SINGLE_INSTANCE}" \
-              -f "client_payload[about][min_core]=${MIN_CORE}"
+              -f "client_payload[about][min_core]=${MIN_CORE}" \
+              "${icon_fields[@]}"
             echo "Notified ${{ inputs.registry_repo }}: ${PLUGIN_ID} ${VERSION} ${arch}"
           done
 
