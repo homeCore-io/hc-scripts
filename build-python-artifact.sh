@@ -182,6 +182,12 @@ if not isinstance(cache, list) or len(cache) > 32 or not all(
 ):
     sys.exit('[tool.homecore] cache must be a list of up to 32 names of files or folders (no paths, no .toml), such as [".tile-cache"]')
 print("cache       = " + json.dumps(cache) if cache else "")
+# The plugin's icon and the one for dark themes, SVG or PNG: a path in the
+# plugin's folder. Optional.
+for key in ("icon", "icon_dark"):
+    if not isinstance(hc.get(key, ""), str):
+        sys.exit(f"[tool.homecore] {key} must be a path such as \"icon.svg\"")
+    print(hc.get(key, ""))
 PY
 }
 
@@ -203,6 +209,8 @@ MIN_CORE="${META[8]:-}"
 LISTEN_LINE="${META[9]:-}"
 DEVICES_LINE="${META[10]:-}"
 CACHE_LINE="${META[11]:-}"
+ICON="${META[12]:-}"
+ICON_DARK="${META[13]:-}"
 
 if [[ -z "$SDK_VERSION" ]]; then
   SDK_VERSION="$("$PYTHON" - "$SDK_DIR/pyproject.toml" <<'PY'
@@ -325,6 +333,31 @@ if missing:
 print(f"    {len(list(wheelhouse.glob('*.whl')))} wheels, all {len(wanted)} locked packages present")
 PY
 
+# ── 4b. Wheels, and nothing else ────────────────────────────────────────────
+# A runtime installs with `--only-binary :all:` and refuses a store's package
+# whose wheelhouse holds anything that is not a wheel: a source distribution
+# would have to be built there, which runs the package's own code at install.
+# pip was told `--only-binary=:all:` above; this says so about what is on disk.
+note "checking the wheelhouse holds only wheels"
+NOT_WHEELS="$(find "$WHEELHOUSE" -mindepth 1 ! -name '*.whl' -printf '%P\n' | sort)"
+[[ -z "$NOT_WHEELS" ]] || die "the wheelhouse holds something that is not a wheel, which no runtime installs:
+$NOT_WHEELS
+Every dependency must have a wheel for $ARCH; one that only ships a source distribution cannot be used."
+[[ -z "$(find "$WHEELHOUSE" -mindepth 1 ! -type f -print -quit)" ]] \
+  || die "the wheelhouse holds something that is not a plain file (a folder or a link); it must be wheels only"
+
+# ── The icon ────────────────────────────────────────────────────────────────
+# Optional. Into the package as icon.<ext> / icon-dark.<ext>, and beside the
+# artifact as a release asset: homeCore never opens a runtime package, so the
+# registry is where it gets the icon from. See stage-icon.sh.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ICON_FILE=""; ICON_DARK_FILE=""; ICON_LINES=""
+[[ -z "$ICON" ]] || ICON_FILE="$("$HERE/stage-icon.sh" "$PLUGIN_DIR" "$ICON" "$STAGE" icon "$OUT_DIR" "${PLUGIN_ID}-${VERSION}")"
+[[ -z "$ICON_DARK" ]] || ICON_DARK_FILE="$("$HERE/stage-icon.sh" "$PLUGIN_DIR" "$ICON_DARK" "$STAGE" icon-dark "$OUT_DIR" "${PLUGIN_ID}-${VERSION}")"
+[[ -z "$ICON_DARK_FILE" || -n "$ICON_FILE" ]] || die "icon_dark is used only beside icon: declare both, or only icon"
+[[ -z "$ICON_FILE" ]] || ICON_LINES+="icon        = \"$ICON_FILE\""$'\n'
+[[ -z "$ICON_DARK_FILE" ]] || ICON_LINES+="icon_dark   = \"$ICON_DARK_FILE\""$'\n'
+
 # ── 5. The manifest ─────────────────────────────────────────────────────────
 # `package` is what the runtime resolves {plugin_wheel} from; `entrypoint` is
 # what its adapter's launch template means by one.
@@ -342,6 +375,7 @@ sdk_version = "$SDK_VERSION"
 $LISTEN_LINE
 $DEVICES_LINE
 $CACHE_LINE
+$ICON_LINES
 EOF
 
 # The lock ships inside the artifact. It is the only record of exactly what was
@@ -352,7 +386,8 @@ cp "$LOCK" "$STAGE/requirements.lock"
 # ── 6. Pack ─────────────────────────────────────────────────────────────────
 ARTIFACT="$OUT_DIR/${PLUGIN_ID}-${VERSION}-python-${ABI}-${ARCH}.tar.zst"
 note "packing $(basename "$ARTIFACT")"
-tar -C "$STAGE" --zstd -cf "$ARTIFACT" plugin.toml requirements.lock wheelhouse
+tar -C "$STAGE" --zstd -cf "$ARTIFACT" plugin.toml requirements.lock wheelhouse \
+  ${ICON_FILE:+"$ICON_FILE"} ${ICON_DARK_FILE:+"$ICON_DARK_FILE"}
 
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 SIZE="$(stat -c%s "$ARTIFACT")"
@@ -371,6 +406,19 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "category=$CATEGORY"
     echo "single_instance=$SINGLE_INSTANCE"
     echo "min_core=$MIN_CORE"
+    # What it asks for beyond its own folder, as JSON lists: what a store's
+    # manifest carries under `asks`, the same lists plugin.toml has.
+    echo "listen=$( [[ -n "$LISTEN_LINE" ]] && echo "${LISTEN_LINE#*= }" || echo "[]" )"
+    echo "devices=$( [[ -n "$DEVICES_LINE" ]] && echo "${DEVICES_LINE#*= }" || echo "[]" )"
+    # The icon(s), for the release to upload and the registry to fetch.
+    if [[ -n "$ICON_FILE" ]]; then
+      echo "icon=${PLUGIN_ID}-${VERSION}-${ICON_FILE}"
+      echo "icon_sha256=$(sha256sum "$OUT_DIR/${PLUGIN_ID}-${VERSION}-${ICON_FILE}" | cut -d' ' -f1)"
+    fi
+    if [[ -n "$ICON_DARK_FILE" ]]; then
+      echo "icon_dark=${PLUGIN_ID}-${VERSION}-${ICON_DARK_FILE}"
+      echo "icon_dark_sha256=$(sha256sum "$OUT_DIR/${PLUGIN_ID}-${VERSION}-${ICON_DARK_FILE}" | cut -d' ' -f1)"
+    fi
   } >> "$GITHUB_OUTPUT"
 fi
 

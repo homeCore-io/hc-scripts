@@ -58,6 +58,8 @@
 #   single_instance = false           # optional
 #   devices  = ["/dev/ttyUSB0"]       # optional: device files it opens
 #   listen   = [8765]                 # optional: TCP ports it listens on
+#   icon     = "icon.svg"             # optional: its icon, SVG or PNG
+#   icon_dark = "icon-dark.svg"       # optional: the one for dark backgrounds
 #   cache    = [".tile-cache"]        # optional: files beside its settings
 #                                     # it fetches again; left out of backups
 #
@@ -65,22 +67,10 @@
 # and the network. They go into the manifest's `asks`; the person installing
 # sees them, and homeCore keeps the plugin to them.
 #
-# Node.js and Python plugins: not built here. What a variant would need, each
-# a small step from node-release.yml / python-release.yml:
-#   - the same build (build-node-artifact.sh / build-python-artifact.sh, and
-#     the smoke test), which already makes the package and knows its id,
-#     version and abi;
-#   - drop the registry dispatch and the "verify it reached the index" steps,
-#     and the REGISTRY_DISPATCH_TOKEN secret with them;
-#   - write this same manifest with "runtime": "node" or "python" and "abi"
-#     set to the build's ABI tag (node24-glibc_2_28, cp313-manylinux_2_28).
-#     A Node.js package is one file for both CPUs: list it once per arch with
-#     the same file, sha256 and size. A Python package is one file per arch;
-#   - both read the official registry's index to pick the interpreter to build
-#     against. That stays: it is a public read, not a publish.
-#   - open question for the store first: `engines` and `topics` are not in
-#     the community manifest, so a plugin that needs either cannot be listed
-#     yet.
+# Node.js and Python plugins are not built here: they have their own
+# workflows beside this one, community-node-release.yml and
+# community-python-release.yml, which write this same manifest with
+# "runtime": "node" or "python" and the build's "abi".
 
 name: community-plugin-release
 
@@ -226,9 +216,20 @@ jobs:
                   fail(f"The tag is {tag} and Cargo.toml says version {version}. Set the version to "
                        f"{tag.removeprefix(prefix + 'v')} and tag again, or tag {prefix}v{version}.")
 
+          # Its icon and the one for dark backgrounds: paths inside the
+          # plugin's folder. Optional; a dark one only beside a usual one.
+          icons = {}
+          for key in ("icon", "icon_dark"):
+              v = hc.get(key, "")
+              if not isinstance(v, str) or v.startswith("/") or ".." in v:
+                  fail(f"[package.metadata.homecore] {key} must be a path inside the plugin's folder, such as \"icon.svg\".")
+              icons[key] = v
+          if icons["icon_dark"] and not icons["icon"]:
+              fail("[package.metadata.homecore] icon_dark is used only beside icon: declare both, or only icon.")
+
           details = {"id": pid, "name": name, "version": version, "min_core": min_core,
                      "single_instance": single, "asks": {"devices": devices, "listen": listen},
-                     "cache": cache}
+                     "cache": cache, "icon": icons["icon"], "icon_dark": icons["icon_dark"]}
           with open("plugin-details.json", "w") as f:
               json.dump(details, f, indent=2)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -314,6 +315,14 @@ jobs:
           name: plugin-details
           path: .details
 
+      # For stage-icon.sh, which puts the plugin's icon in the package.
+      - name: Fetch hc-scripts (for stage-icon.sh)
+        uses: actions/checkout@v7
+        with:
+          repository: homeCore-io/hc-scripts
+          ref: main
+          path: .hc-scripts
+
       - name: Pack plugin.<name>-<version>-linux-${{ matrix.arch }}.tar.zst
         env:
           BIN: ${{ inputs.binary_name }}
@@ -356,6 +365,23 @@ jobs:
           ID="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json"))["id"])')"
           VER="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json"))["version"])')"
           mkdir -p dist
+          # The icon(s): into the package as icon.<ext> / icon-dark.<ext>,
+          # named in plugin.toml (homeCore installs them from there), and
+          # beside the package as <id>-<version>-icon.<ext>, the release file
+          # the community store reads for its listing. Only the cheap rules
+          # are checked here; the store and homeCore apply the rest, and an
+          # icon they refuse is left out without stopping anything.
+          ICON="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json")).get("icon",""))')"
+          ICON_DARK="$(python3 -c 'import json;print(json.load(open(".details/plugin-details.json")).get("icon_dark",""))')"
+          ICON_DIR="${SOURCE_DIR:-.}"
+          if [ -n "$ICON" ]; then
+            ICON_FILE="$(.hc-scripts/stage-icon.sh "$ICON_DIR" "$ICON" "$stage" icon dist "${ID}-${VER}")"
+            echo "icon = \"$ICON_FILE\"" >> "$stage/plugin.toml"; CONTENTS+=("$ICON_FILE")
+          fi
+          if [ -n "$ICON_DARK" ]; then
+            ICON_DARK_FILE="$(.hc-scripts/stage-icon.sh "$ICON_DIR" "$ICON_DARK" "$stage" icon-dark dist "${ID}-${VER}")"
+            echo "icon_dark = \"$ICON_DARK_FILE\"" >> "$stage/plugin.toml"; CONTENTS+=("$ICON_DARK_FILE")
+          fi
           ART="dist/${ID}-${VER}-linux-${ARCH}.tar.zst"
           tar --zstd -cf "$ART" -C "$stage" "${CONTENTS[@]}"
           ls -l "$ART"
@@ -364,7 +390,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: package-linux-${{ matrix.arch }}
-          path: dist/*.tar.zst
+          path: |
+            dist/*.tar.zst
+            dist/*-icon.*
+            dist/*-icon-dark.*
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
@@ -387,7 +416,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          find artifacts -type f -name '*.tar.zst' -exec cp -n {} dist/ \;
+          find artifacts -type f \( -name '*.tar.zst' -o -name '*-icon.svg' -o -name '*-icon.png' \
+            -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) -exec cp -n {} dist/ \;
           python3 - <<'PY'
           import hashlib, json, os, sys
 
@@ -409,6 +439,18 @@ jobs:
           if d["min_core"]:
               manifest["min_core"] = d["min_core"]
           manifest.update(runtime="native", single_instance=d["single_instance"], asks=d["asks"], artifacts=artifacts)
+          # The icon(s) both builds staged (the same file from either CPU):
+          # the release file and its sha256, as the store's manifest names one.
+          for key, stem in (("icon", "icon"), ("icon_dark", "icon-dark")):
+              if not d.get(key):
+                  continue
+              found = [n for n in sorted(os.listdir("dist"))
+                       if n in (f'{d["id"]}-{d["version"]}-{stem}.svg', f'{d["id"]}-{d["version"]}-{stem}.png')]
+              if len(found) != 1:
+                  print(f"::error::[package.metadata.homecore] {key} is declared, and the build staged {len(found)} file(s) for it. Look at the Pack step.")
+                  sys.exit(1)
+              manifest[key] = {"file": found[0],
+                               "sha256": hashlib.sha256(open(os.path.join("dist", found[0]), "rb").read()).hexdigest()}
           with open("dist/homecore-plugin.json", "w") as f:
               json.dump(manifest, f, indent=2)
               f.write("\n")
@@ -430,5 +472,10 @@ jobs:
           # community store lists the first bytes it saw for a version and
           # refuses any others, so a fix is a new version.
           gh release upload "$TAG" dist/*.tar.zst --repo "$GITHUB_REPOSITORY"
+          icons="$(find dist -maxdepth 1 -type f \( -name '*-icon.svg' -o -name '*-icon.png' -o -name '*-icon-dark.svg' -o -name '*-icon-dark.png' \) | sort)"
+          if [ -n "$icons" ]; then
+            # shellcheck disable=SC2086  (plain file names, one per line)
+            gh release upload "$TAG" $icons --repo "$GITHUB_REPOSITORY"
+          fi
           gh release upload "$TAG" dist/homecore-plugin.json --repo "$GITHUB_REPOSITORY"
           echo "Released. The community store looks at registered repos once an hour; if this version is not listed after that, the reason is at https://store.homecore.io/status/index.html"

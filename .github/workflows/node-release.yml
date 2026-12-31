@@ -180,7 +180,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: artifact
-          path: dist/*.tar.zst
+          path: |
+            dist/*.tar.zst
+            dist/*-icon.*
+            dist/*-icon-dark.*
           if-no-files-found: error
 
   release:
@@ -206,7 +209,10 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
-          files: incoming/*.tar.zst
+          files: |
+            incoming/*.tar.zst
+            incoming/*-icon.*
+            incoming/*-icon-dark.*
           body_path: notes.md
 
       - name: Publish to the plugin registry
@@ -233,6 +239,16 @@ jobs:
             exit 1
           fi
           url="${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/${FILE}"
+          # The plugin's icon(s), when the build made any (stage-icon.sh):
+          # release assets the registry fetches, checks and lists.
+          icon_fields=()
+          for theme in icon icon-dark; do
+            f="$(find incoming -maxdepth 1 -type f \( -name "${PLUGIN_ID}-${VERSION}-${theme}.svg" -o -name "${PLUGIN_ID}-${VERSION}-${theme}.png" \) -print -quit)"
+            [ -n "$f" ] || continue
+            key="${theme//-/_}"
+            icon_fields+=(-f "client_payload[about][${key}_url]=${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/$(basename "$f")")
+            icon_fields+=(-f "client_payload[about][${key}_sha256]=$(sha256sum "$f" | cut -d' ' -f1)")
+          done
           for arch in $(jq -r '.[]' <<<"$ARCHES"); do
             gh api "repos/${{ inputs.registry_repo }}/dispatches" \
               -f event_type=publish-plugin \
@@ -250,7 +266,8 @@ jobs:
               -F "client_payload[about][category]=${CATEGORY}" \
               -F "client_payload[about][min_core]=${MIN_CORE}" \
               -F "client_payload[about][engines]=${ENGINES}" \
-              -F "client_payload[about][topics]=${TOPICS}"
+              -F "client_payload[about][topics]=${TOPICS}" \
+              "${icon_fields[@]}"
             echo "Notified ${{ inputs.registry_repo }}: ${PLUGIN_ID} ${VERSION} ${arch}"
           done
 
